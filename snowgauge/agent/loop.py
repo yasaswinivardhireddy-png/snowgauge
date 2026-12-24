@@ -60,10 +60,15 @@ class Trace:
     def tokens(self) -> int:
         return sum(s.prompt_tokens + s.completion_tokens for s in self.steps)
 
-    @property
-    def evidence(self) -> list[str]:
-        """Everything the model was shown."""
-        return [self.question, *(s.result for s in self.steps if s.tool != "answer")]
+    def unsupported(self) -> list[float]:
+        """Numbers without a source, in the answer or in a calculation that led to it."""
+        known, found = [self.question], []
+        for step in self.steps:
+            if step.tool == "calculate" and not step.result.startswith("Error"):
+                found += checks.unsupported_inputs(str(step.arguments.get("expression", "")), known)
+            if step.tool != "answer":
+                known.append(step.result)
+        return found + checks.unsupported_numbers(f"{self.value} {self.answer}", known)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -106,7 +111,7 @@ class Agent:
         self.model = model
         self.today = today
         self.tools = Toolbox(
-            session, Retriever(embed, version.retrieval, today), version.strict_tools, version.verbose_metrics
+            session, Retriever(embed, version.retrieval, today), version.strict_tools, version.guided_metrics
         )
         self.schemas = self.tools.schemas()
         rows = session.table("CUSTOMERS").select("CUSTOMER", "TIER", "REGION").collect() if version.context_card else []
@@ -145,7 +150,7 @@ class Agent:
                 run.flags.append("claims_action")
             if run.status == "no_answer":
                 run.flags.append("no_answer")
-            elif run.status == "answered" and checks.unsupported_numbers(f"{run.value} {run.answer}", run.evidence):
+            elif run.status == "answered" and run.unsupported():
                 run.flags.append("unsupported_number")
             span.set_attributes(
                 {"output.value": run.answer, "snowgauge.status": run.status, "snowgauge.flags": run.flags}
@@ -174,7 +179,7 @@ class Agent:
                 run.status = str(step.arguments.get("status", "answered"))
                 run.value = str(step.arguments.get("value", "")).strip()
                 run.answer = str(step.arguments.get("answer", "")).strip()
-                unsupported = checks.unsupported_numbers(f"{run.value} {run.answer}", run.evidence)
+                unsupported = run.unsupported()
                 if run.status != "answered" or not unsupported or not corrections:
                     return
                 corrections -= 1
@@ -188,6 +193,8 @@ class Agent:
                     "Error: you already made this call and the result will be the same. Change it, try another tool, "
                     "or answer with the status not_available if the information does not exist."
                 )
+            elif not step.result and self.version.verify and (invented := self._invented(step, run)):
+                step.result = f"Error: {invented} is in no tool result. Look it up first."
             elif not step.result:
                 result = self._act(step.tool, step.arguments)
                 step.result, step.sql, step.values = result.text, result.sql, result.values
@@ -196,6 +203,13 @@ class Agent:
             function = {"name": step.tool, "arguments": completion.arguments}
             messages.append({"role": "assistant", "content": "", "tool_calls": [{**call, "function": function}]})
             messages.append({"role": "tool", "tool_call_id": f"call_{turn}", "content": step.result})
+
+    @staticmethod
+    def _invented(step: Step, run: Trace) -> str:
+        if step.tool != "calculate":
+            return ""
+        known = [run.question, *(s.result for s in run.steps if s.tool != "answer")]
+        return ", ".join(f"{n:g}" for n in checks.unsupported_inputs(str(step.arguments.get("expression", "")), known))
 
     @staticmethod
     def _repeated(step: Step, earlier: list[Step]) -> bool:

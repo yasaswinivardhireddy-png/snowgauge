@@ -2,12 +2,15 @@
 
 import argparse
 import json
+import random
 import sys
 from pathlib import Path
 
 from .agent import version as versions
+from .agent.models import ChatModel, Recording
 from .evals import cases as golden
 from .evals import run as evals
+from .evals import traffic
 
 
 def _ask(args: argparse.Namespace) -> int:
@@ -26,8 +29,9 @@ def _ask(args: argparse.Namespace) -> int:
 
 def _cases(_: argparse.Namespace) -> int:
     for suite, generated in golden.generate().items():
-        golden.save(suite, generated)
-        print(f"{suite}: {len(generated)} cases")
+        if suite != "traffic":  # that one is written by `snowgauge traffic`
+            golden.save(suite, generated)
+            print(f"{suite}: {len(generated)} cases")
     return 0
 
 
@@ -45,6 +49,29 @@ def _eval(args: argparse.Namespace) -> int:
             recording.save()
     if results:
         print(json.dumps(evals.summarize(results), indent=1))
+    return 0
+
+
+def _traffic(args: argparse.Namespace) -> int:
+    """Rewrites the traffic suite with a model, so that its questions sound like different people."""
+    model = ChatModel(args.model, Recording(evals.RECORDINGS / f"traffic-{args.model}.jsonl.gz"), live=not args.replay)
+    originals = golden.generate()["traffic"]
+    rewritten = [traffic.rewrite(case, model, random.Random(i)) for i, case in enumerate(originals)]
+    golden.save("traffic", rewritten)
+    if not args.replay and model.recording:
+        model.recording.save()
+    changed = sum(a.question != b.question for a, b in zip(originals, rewritten, strict=True))
+    print(f"traffic: {changed} of {len(originals)} questions rewritten")
+    return 0
+
+
+def _mine(args: argparse.Namespace) -> int:
+    """Sends the answers of one version through the review queue and saves the corrected ones as golden cases."""
+    results = evals.read([evals.RESULTS / "traffic" / f"{args.version}.jsonl"], golden.load("traffic"))
+    stats, found = traffic.review(results)
+    golden.save("traces", found)
+    print(json.dumps(stats.to_dict(), indent=1))
+    print(f"traces: {len(found)} cases")
     return 0
 
 
@@ -121,6 +148,15 @@ def main() -> int:
     evaluate.add_argument("--parallel", type=int, default=1)
     evaluate.add_argument("--out", help="write the traces to this file")
     evaluate.set_defaults(run=_eval)
+
+    rewrite = commands.add_parser("traffic", help="let a model rewrite the traffic questions")
+    rewrite.add_argument("--model", default="qwen3.5-4b")
+    rewrite.add_argument("--replay", action="store_true")
+    rewrite.set_defaults(run=_traffic)
+
+    mine = commands.add_parser("mine", help="turn reviewed traffic into golden cases")
+    mine.add_argument("version")
+    mine.set_defaults(run=_mine)
 
     merge = commands.add_parser("merge", help="join the results of parallel runners")
     merge.add_argument("folder")

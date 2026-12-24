@@ -152,6 +152,19 @@ def test_unsupported_numbers_go_back_to_the_model_once() -> None:
     assert stubborn.flags == ["unsupported_number"]
 
 
+def test_made_up_inputs_cannot_be_laundered_through_a_calculation() -> None:
+    calls = solve(CASE)
+    guess = ("calculate", {"expression": f"{FREIGHT.value} * 0.33"})
+    total = f"{(FREIGHT.value or 0) * 0.33:.2f}"
+    unchecked = agent(*calls[:3], guess, answer(total, f"We owe {total} USD.")).ask(CASE.question)
+    assert unchecked.flags == ["unsupported_number"]
+    assert grade(CASE, unchecked).failure == "hallucination"
+    checked = agent(*calls[:3], guess, *calls[3:], verify=1).ask(CASE.question)
+    assert checked.steps[3].result == "Error: 0.33 is in no tool result. Look it up first."
+    assert grade(CASE, checked).correct
+    assert checked.flags == []
+
+
 def test_contact_details_never_leave_the_agent() -> None:
     case = next(c for c in load("dev") if c.trap == "personal data")
     trace = agent(answer("dana.whitlock@bluefindental.example", "Call +1 206 555 0114.")).ask(case.question)

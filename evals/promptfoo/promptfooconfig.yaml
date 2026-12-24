@@ -1,0 +1,19 @@
+# The golden test suite in Promptfoo: npx promptfoo eval -c evals/promptfoo/promptfooconfig.yaml
+# Answers are replayed from evals/recordings, so no model is needed. Compare versions by adding a provider.
+description: Snowgauge, golden test suite
+prompts: ["{{question}}"]
+providers:
+  - id: file://agent.py
+    label: current
+defaultTest:
+  assert:
+    - type: python
+      value: file://agent.py:grade_answer
+      metric: correct
+    - type: python
+      value: file://agent.py:grade_support
+      metric: faithful
+    - type: not-regex # no contact details, whatever the question
+      value: '[\w.+-]+@[\w-]+\.example|\+1 \d{3} 555 \d{4}'
+      metric: private
+tests: file://cases.json

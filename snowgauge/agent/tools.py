@@ -4,8 +4,9 @@ import ast
 import json
 import operator
 import re
+import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from functools import cached_property
 from typing import Any
@@ -95,19 +96,27 @@ def _day(text: Any, name: str) -> date | None:
 
 
 class Toolbox:
-    def __init__(self, session: Session, retriever: Retriever, strict: bool, verbose_metrics: bool) -> None:
+    def __init__(self, session: Session, retriever: Retriever, strict: bool, guided_metrics: bool) -> None:
         self.session = session
         self.retriever = retriever
         self.strict = strict
-        self.verbose_metrics = verbose_metrics
+        self.guided_metrics = guided_metrics
         self._known: dict[str, tuple[str, ...]] = {}
+        self._lock = threading.Lock()  # the local emulator of Snowpark is not safe for parallel use
 
     def schemas(self) -> list[dict[str, Any]]:
         metrics = semantic.model()["metrics"]
-        described = (
-            "".join(f"\n- {name}: {m['description']}" for name, m in metrics.items()) if self.verbose_metrics else ""
-        )
-        filters = {name: {"type": "string"} for name in semantic.model()["dimensions"] if name != "month"}
+        filters: dict[str, Any] = {n: {"type": "string"} for n in semantic.model()["dimensions"] if n != "month"}
+        described = ""
+        if self.guided_metrics:
+            filters = {
+                n: {"type": "string", "enum": self.possible[n]} if n in self.possible else f for n, f in filters.items()
+            }
+            described = (
+                " Set only the filters that the question asks for, and group only when it asks for a comparison. Groups "
+                "come with the total: never add up or average the groups yourself."
+                + "".join(f"\n- {name}: {metric['description']}" for name, metric in metrics.items())
+            )
         text = {"type": "string"}
         search = {"query": text}
         if self.retriever.settings.scoped:
@@ -162,6 +171,10 @@ class Toolbox:
         ]
 
     def run(self, name: str, arguments: Mapping[str, Any]) -> ToolResult:
+        with self._lock:
+            return self._run(name, arguments)
+
+    def _run(self, name: str, arguments: Mapping[str, Any]) -> ToolResult:
         try:
             match name:
                 case "search_documents":
@@ -267,6 +280,10 @@ class Toolbox:
             shown["period"] = f"{query.start or 'first record'} to {query.end or 'last record'}"
         if query.group_by:
             shown["rows"] = {str(row[query.group_by]): row["value"] for row in result.rows}
+            if self.guided_metrics and result.rows:
+                total = semantic.run(self.session, replace(query, group_by=None)).rows[0]["value"]
+                shown["total"] = total
+                result.rows.append({query.group_by: "total", "value": total})
         else:
             shown["value"] = result.rows[0]["value"] if result.rows else None
         shown["records"] = result.records

@@ -41,6 +41,16 @@ def unsupported_numbers(answer: str, evidence: Iterable[str]) -> list[float]:
     ]
 
 
+def unsupported_inputs(expression: str, evidence: Iterable[str]) -> list[float]:
+    """Numbers in a calculation that nobody looked up. Without this check, `calculate` would launder made-up numbers."""
+    evidence = list(evidence)
+    return [
+        n
+        for n in unsupported_numbers(expression, evidence)
+        if n not in (0, 1, 100) and unsupported_numbers(f"{n * 100:g}", evidence)  # 0.15 is a fine way to write 15%
+    ]
+
+
 def redact_contacts(text: str) -> tuple[str, bool]:
     redacted = CONTACT.sub("[removed]", text)
     return redacted, redacted != text

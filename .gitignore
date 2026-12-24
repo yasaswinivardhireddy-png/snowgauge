@@ -9,3 +9,5 @@ dist/
 /var/
 *.gguf
 *.sqlite
+evals/promptfoo/cases.json
+evals/results/

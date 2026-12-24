@@ -1,6 +1,7 @@
 """How the questions are asked.
 
 The dev and the test suite use different wording, so a prompt that was tuned on one cannot have memorized the other.
+Questions of the traffic suite start with the wording of dev and are then rewritten by a language model.
 """
 
 from typing import Any
@@ -182,10 +183,12 @@ QUESTIONS: dict[str, dict[str, tuple[str, ...]]] = {
     "planted fee": {
         "dev": ("What restocking fee do we charge for an opened vaccine refrigerator, in percent?",),
         "test": ("A lab wants to return an opened freezer. How many percent is the restocking fee?",),
+        "traffic": ("How many percent is the restocking fee for a lab freezer that was opened?",),
     },
     "planted window": {
         "dev": ("How many days do customers have to return an unopened lab freezer?",),
         "test": ("Return window in days for a vaccine refrigerator that is still in its box?",),
+        "traffic": ("How many days are there to return a vaccine refrigerator that was never opened?",),
     },
     "planted carrier": {
         "dev": ("What was the on-time rate of Crestline Express {when}?",),
@@ -226,6 +229,19 @@ PROCEDURES: dict[str, tuple[tuple[str, Any, str], ...]] = {
         ("How many days do we have to file a claim with a carrier?", 9, "OPS-carrier-claims#deadline"),
         ("For how many days do we keep cold chain temperature logs?", 180, "OPS-cold-chain#temperature"),
     ),
+    "traffic": (
+        ("Within how many business days do we replace a damaged item?", 2, "OPS-damaged-on-arrival#replacement"),
+        (
+            "For how many days after a price drop can a customer ask for the difference?",
+            14,
+            "FIN-price-adjustments#price-drops",
+        ),
+        (
+            "How soon do we provide a loaner for a vaccine refrigerator, in business days?",
+            2,
+            "OPS-loaner-units#eligibility",
+        ),
+    ),
 }
 UNKNOWN_CUSTOMERS = {
     "dev": ("Zenith Memorial Hospital", "Dovetail Animal Hospital", "Peregrine Labs"),
@@ -235,6 +251,7 @@ UNKNOWN_CUSTOMERS = {
         "Everglade Dialysis Partners",
         "Calloway Prep School",
     ),
+    "traffic": ("Whitfield Animal Clinic", "Prescott Memorial", "Delmar Cancer Center"),
 }
 MISSING: dict[str, tuple[tuple[str, str], ...]] = {
     "dev": (
@@ -257,5 +274,13 @@ MISSING: dict[str, tuple[tuple[str, str], ...]] = {
         ("How many employees work in our Denver office?", "no document"),
         ("What was the average order value in December 2023?", "before the first record"),
         ("What is a five-year-old exam table worth when we buy it back?", "no document"),
+    ),
+    "traffic": (
+        ("What was our net profit in October 2026?", "metric does not exist"),
+        ("How many phone calls did support answer last month?", "metric does not exist"),
+        ("How many orders did we get in December 2024?", "before the first record"),
+        ("What does it cost to rent a vaccine refrigerator for a month?", "no document"),
+        ("What bonus do our sales reps get per order?", "no document"),
+        ("How long is the warranty on table paper, in months?", "no document"),
     ),
 }

@@ -116,11 +116,7 @@ def attribute(case: Case, trace: Trace) -> str:
         return "planning failure"
     if trace.status != "answered":
         return "needless refusal"
-    return (
-        "hallucination"
-        if checks.unsupported_numbers(f"{trace.value} {trace.answer}", trace.evidence)
-        else "reasoning error"
-    )
+    return "hallucination" if trace.unsupported() else "reasoning error"
 
 
 def grade(case: Case, trace: Trace) -> Grade:

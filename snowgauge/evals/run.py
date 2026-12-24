@@ -16,10 +16,10 @@ from ..agent.models import ChatModel, EmbeddingModel, ModelError, Recording
 from ..agent.version import AgentVersion
 from ..warehouse.session import session
 from . import stats
-from .cases import Case
+from .cases import HOME, Case
 from .grade import FAILURES, found, grade
 
-ROOT = Path(__file__).parents[2] / "evals"
+ROOT = HOME  # golden cases, recordings and results
 RECORDINGS, RESULTS = ROOT / "recordings", ROOT / "results"
 
 

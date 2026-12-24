@@ -6,6 +6,7 @@ tools. Each case also lists the evidence that is needed to answer it, which is w
 """
 
 import json
+import os
 import random
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, replace
@@ -29,8 +30,10 @@ from ..world.documents import document_id
 from ..world.tables import marts, tables
 from . import wording
 
-FOLDER = Path(__file__).parents[2] / "evals" / "golden"
-SUITES = ("dev", "test")
+HOME = Path(os.environ.get("SNOWGAUGE_HOME", Path(__file__).parents[2] / "evals"))
+FOLDER = HOME / "golden"
+SUITES = ("dev", "test", "traffic")
+PER_FAMILY = {"dev": 8, "test": 14, "traffic": 8}
 
 
 @dataclass(frozen=True)
@@ -204,7 +207,8 @@ class Generator:
                     raise RuntimeError(f"cannot find enough different cases for {family.__name__}")
 
     def ask(self, key: str, **values: Any) -> str:
-        question = self.rng.choice(wording.QUESTIONS[key][self.suite]).format(**values)
+        variants = wording.QUESTIONS[key]
+        question = self.rng.choice(variants.get(self.suite, variants["dev"])).format(**values)
         return question[0].upper() + question[1:]
 
     def name(self, customer: str) -> tuple[str, str]:
@@ -450,6 +454,6 @@ class Generator:
 
 def generate(per_family: dict[str, int] | None = None, seed: int = 7) -> dict[str, list[Case]]:
     suites: dict[str, list[Case]] = {suite: [] for suite in SUITES}
-    for case in Generator(seed).cases(per_family or {"dev": 8, "test": 14}):
+    for case in Generator(seed).cases(per_family or PER_FAMILY):
         suites[case.suite].append(case)
     return suites

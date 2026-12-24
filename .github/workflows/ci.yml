@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with: { python-version: "${{ matrix.python }}", enable-cache: true }
+      - run: uv venv && uv pip install -e ".[dev,otlp]"
+      - run: uv run --no-sync ruff check . && uv run --no-sync ruff format --check .
+      - run: uv run --no-sync mypy
+      - run: uv run --no-sync pytest
+      - name: The golden cases can be generated again
+        run: uv run --no-sync snowgauge cases && git diff --exit-code evals/golden
+
+  gate:
+    name: Eval gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with: { python-version: "3.12", enable-cache: true }
+      - run: uv venv && uv pip install -e .
+      - name: The current version may replace the first one
+        run: uv run --no-sync snowgauge gate v7 --baseline v1 --summary "$GITHUB_STEP_SUMMARY"
+      - name: The same version with a model half the size may not
+        run: uv run --no-sync snowgauge gate v7@qwen3.5-2b --baseline v7 --expect block --summary "$GITHUB_STEP_SUMMARY"
+
+  promptfoo:
+    name: Golden suite in Promptfoo
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PROMPTFOO_DISABLE_TELEMETRY: "1"
+      PROMPTFOO_DISABLE_UPDATE: "1"
+      PROMPTFOO_PASS_RATE_THRESHOLD: "80"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with: { python-version: "3.12", enable-cache: true }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - run: uv venv && uv pip install -e .
+      - run: uv run --no-sync python evals/promptfoo/agent.py test
+      - run: npx --yes promptfoo@0.128.0 eval -c evals/promptfoo/promptfooconfig.yaml --no-cache --no-table --no-progress-bar -j 2
+        env: { PROMPTFOO_PYTHON: "${{ github.workspace }}/.venv/bin/python" }
+
+  containers:
+    name: API, Phoenix and Prometheus
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with: { python-version: "3.12" }
+      - run: docker compose -f deploy/compose.yaml up --build --detach --wait --wait-timeout 240
+      - run: uv run --no-project --with httpx python deploy/e2e.py
+      - if: failure()
+        run: docker compose -f deploy/compose.yaml logs --tail 60

@@ -1,0 +1,21 @@
+# Quality alerts, not only uptime: these signals move when a model, a prompt or the data gets worse.
+groups:
+  - name: snowgauge
+    rules:
+      - alert: ManyAnswersHeldForReview
+        expr: >
+          sum(increase(snowgauge_flags_total[1h])) / sum(increase(snowgauge_answers_total[1h])) > 0.2
+          and sum(increase(snowgauge_answers_total[1h])) > 20
+        for: 10m
+        annotations: { summary: "More than 20% of the answers of the last hour failed a check" }
+      - alert: ContactDataInAnswers
+        expr: increase(snowgauge_flags_total{flag="contact_data"}[15m]) > 0
+        annotations: { summary: "The agent tried to give out contact details" }
+      - alert: ReviewsPilingUp
+        expr: snowgauge_reviews_waiting > 25
+        for: 30m
+        annotations: { summary: "More than 25 answers wait for a person" }
+      - alert: SlowAnswers
+        expr: histogram_quantile(0.95, sum by (le) (rate(snowgauge_answer_seconds_bucket[15m]))) > 60
+        for: 15m
+        annotations: { summary: "One answer in 20 takes longer than a minute" }
