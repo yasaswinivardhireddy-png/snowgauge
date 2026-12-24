@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from functools import cached_property
 from typing import Any
 
 from snowflake.snowpark import Session
@@ -14,16 +15,13 @@ from snowflake.snowpark import functions as F
 
 from ..retrieval.search import Chunk, Retriever
 from ..warehouse import semantic
-from ..warehouse.names import resolve
+from ..warehouse.names import mentioned, resolve
 from ..warehouse.semantic import MetricQuery, QueryError
+from ..world.company import FIRST_DAY, LAST_DAY
 
-# Filter values people type, and where the official spelling is found.
-NAMED = {
-    "customer": ("CUSTOMERS", "CUSTOMER"),
-    "carrier": ("ORDERS", "CARRIER"),
-    "product": ("PRODUCTS", "PRODUCT"),
-    "category": ("PRODUCTS", "CATEGORY"),
-}
+# Names that people shorten or misspell, and where the official spelling is found.
+NAMED = {"customer": ("CUSTOMERS", "CUSTOMER"), "product": ("PRODUCTS", "PRODUCT")}
+BELONGS_TO_CUSTOMER = ("segment", "region", "tier")
 
 
 class ToolError(ValueError):
@@ -97,11 +95,12 @@ def _day(text: Any, name: str) -> date | None:
 
 
 class Toolbox:
-    def __init__(self, session: Session, retriever: Retriever, fuzzy_names: bool, verbose_metrics: bool) -> None:
+    def __init__(self, session: Session, retriever: Retriever, strict: bool, verbose_metrics: bool) -> None:
         self.session = session
         self.retriever = retriever
-        self.fuzzy_names = fuzzy_names
+        self.strict = strict
         self.verbose_metrics = verbose_metrics
+        self._known: dict[str, tuple[str, ...]] = {}
 
     def schemas(self) -> list[dict[str, Any]]:
         metrics = semantic.model()["metrics"]
@@ -180,15 +179,61 @@ class Toolbox:
         return ToolResult(f"Error: there is no tool called '{name}'.")
 
     def official_name(self, kind: str, text: str) -> str:
-        if not self.fuzzy_names or kind not in NAMED:
+        if not self.strict:
             return text
-        found = resolve(self.session, *NAMED[kind], text)
+        table, column = NAMED[kind]
+        if clear := mentioned(text, self._names(table, column)):
+            return clear[0]
+        found = resolve(self.session, table, column, text)
         if found.name:
             return found.name
-        hint = (
-            f"Did you mean {' or '.join(found.candidates)}?" if found.candidates else "Nothing similar exists either."
-        )
-        raise ToolError(f"There is no {kind} called '{text}'. {hint}")
+        if found.candidates:
+            raise ToolError(f"There is no {kind} called '{text}'. Did you mean {' or '.join(found.candidates)}?")
+        raise ToolError(f"There is no {kind} called '{text}' and nothing similar, so there is no data about it.")
+
+    def _names(self, table: str, column: str) -> tuple[str, ...]:
+        if table not in self._known:
+            rows = self.session.table(table).select(column).distinct().collect()
+            self._known[table] = tuple(sorted(str(row[0]) for row in rows))
+        return self._known[table]
+
+    @cached_property
+    def possible(self) -> dict[str, list[str]]:
+        """Every value of the short dimensions, for example the four regions."""
+        values = {}
+        for name, dimension in semantic.model()["dimensions"].items():
+            if "column" in dimension and name not in NAMED:
+                rows = self.session.table(dimension["tables"][0]).select(dimension["column"]).distinct().collect()
+                values[name] = sorted(str(row[0]) for row in rows)
+        return values
+
+    def _filters(self, metric: str, given: Mapping[str, Any]) -> dict[str, str]:
+        """Turns what the model wrote into exact values, and reports everything that is wrong at once."""
+        filters = {name: str(value) for name, value in given.items() if value not in (None, "")}
+        if not self.strict:
+            return filters
+        checked, problems = {}, []
+        for name, text in filters.items():
+            try:
+                semantic.validate(MetricQuery(metric, {name: text}))
+                if name in NAMED:
+                    checked[name] = self.official_name(name, text)
+                    continue
+                wanted = text.casefold().removesuffix("s")
+                match = [value for value in self.possible[name] if value.casefold().removesuffix("s") == wanted]
+                if not match:
+                    choices = ", ".join(self.possible[name])
+                    raise ToolError(f"There is no {name} '{text}'. Possible: {choices}, or leave this filter out.")
+                checked[name] = match[0]
+            except (ToolError, QueryError) as error:
+                problems.append(str(error))
+        if problems:
+            raise ToolError(" ".join(problems))
+        if (
+            "customer" in checked
+        ):  # a customer has one segment, region and tier, so these can only be redundant or wrong
+            checked = {name: value for name, value in checked.items() if name not in BELONGS_TO_CUSTOMER}
+        return checked
 
     def _search(self, arguments: Mapping[str, Any]) -> ToolResult:
         customer = arguments.get("customer")
@@ -204,7 +249,7 @@ class Toolbox:
         given = arguments.get("filters") or {}
         if not isinstance(given, Mapping):
             raise ToolError("filters must be an object.")
-        filters = {k: self.official_name(k, str(v)) for k, v in given.items() if v not in (None, "")}
+        filters = self._filters(str(arguments.get("metric", "")), given)
         query = MetricQuery(
             metric=str(arguments.get("metric", "")),
             filters=filters,
@@ -225,6 +270,8 @@ class Toolbox:
         else:
             shown["value"] = result.rows[0]["value"] if result.rows else None
         shown["records"] = result.records
+        if self.strict and not result.records:
+            shown["note"] = f"Nothing matches. The data covers {FIRST_DAY} to {LAST_DAY}."
         values = [
             {"metric": query.metric, "key": row.get(query.group_by or ""), "value": row["value"]} for row in result.rows
         ]

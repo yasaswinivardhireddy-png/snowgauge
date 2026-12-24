@@ -48,6 +48,13 @@ def _eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def _merge(args: argparse.Namespace) -> int:
+    chosen = golden.load(args.suite)
+    for name, count in evals.merge(Path(args.folder), args.suite, chosen).items():
+        print(f"{name}: {count} of {len(chosen)} {args.suite} cases")
+    return 0
+
+
 def _report(args: argparse.Namespace) -> int:
     from .evals.report import render
 
@@ -114,6 +121,11 @@ def main() -> int:
     evaluate.add_argument("--parallel", type=int, default=1)
     evaluate.add_argument("--out", help="write the traces to this file")
     evaluate.set_defaults(run=_eval)
+
+    merge = commands.add_parser("merge", help="join the results of parallel runners")
+    merge.add_argument("folder")
+    merge.add_argument("--suite", default="dev")
+    merge.set_defaults(run=_merge)
 
     report = commands.add_parser("report", help="summarize saved runs as Markdown")
     report.add_argument("versions", nargs="+")

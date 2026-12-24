@@ -1,0 +1,6 @@
+based_on: v1
+change: >
+  Tools that explain themselves. v1 repeated calls that returned nothing until it ran out of turns, and filled in filters
+  that nobody asked for (region California, carrier USPS). Now every filter value is checked, names are resolved with
+  Jaro-Winkler, an error says what is possible, and a repeated call is refused.
+strict_tools: true

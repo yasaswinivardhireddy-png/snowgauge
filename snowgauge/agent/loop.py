@@ -106,7 +106,7 @@ class Agent:
         self.model = model
         self.today = today
         self.tools = Toolbox(
-            session, Retriever(embed, version.retrieval, today), version.fuzzy_names, version.verbose_metrics
+            session, Retriever(embed, version.retrieval, today), version.strict_tools, version.verbose_metrics
         )
         self.schemas = self.tools.schemas()
         rows = session.table("CUSTOMERS").select("CUSTOMER", "TIER", "REGION").collect() if version.context_card else []
@@ -183,6 +183,11 @@ class Agent:
                     "work it out with calculate, then answer again."
                 )
                 run.status = "no_answer"
+            elif not step.result and self.version.strict_tools and self._repeated(step, run.steps[:-1]):
+                step.result = (
+                    "Error: you already made this call and the result will be the same. Change it, try another tool, "
+                    "or answer with the status not_available if the information does not exist."
+                )
             elif not step.result:
                 result = self._act(step.tool, step.arguments)
                 step.result, step.sql, step.values = result.text, result.sql, result.values
@@ -191,6 +196,10 @@ class Agent:
             function = {"name": step.tool, "arguments": completion.arguments}
             messages.append({"role": "assistant", "content": "", "tool_calls": [{**call, "function": function}]})
             messages.append({"role": "tool", "tool_call_id": f"call_{turn}", "content": step.result})
+
+    @staticmethod
+    def _repeated(step: Step, earlier: list[Step]) -> bool:
+        return any((step.tool, step.arguments) == (other.tool, other.arguments) for other in earlier)
 
     def _think(self, messages: list[dict[str, Any]]) -> Completion:
         with tracer.start_as_current_span(f"chat {self.model.model}") as span:

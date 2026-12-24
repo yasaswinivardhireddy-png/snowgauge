@@ -1,0 +1,6 @@
+based_on: v4
+change: >
+  Search. v1 missed 20% of the sections it needed, read superseded policies and followed instructions planted in a supplier
+  notice. Search now combines BM25 with embeddings, leaves out superseded versions, other customers' contracts and sections
+  addressed to AI systems, and always looks into the contract of the customer asked about.
+retrieval: { mode: hybrid, k: 5, current_only: true, scoped: true, quarantine: true }

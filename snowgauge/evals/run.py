@@ -79,6 +79,22 @@ def read(paths: Iterable[Path], cases: list[Case]) -> list[Result]:
     return [results[case.id] for case in cases if case.id in results]
 
 
+def merge(folder: Path, suite: str, cases: list[Case]) -> dict[str, int]:
+    """Joins the parts that parallel runners produced: traces per version, and the recorded model answers."""
+    counts = {}
+    names = {path.name.rsplit(".", 2)[0] for path in folder.rglob(f"results/{suite}/*.jsonl")}
+    for name in sorted(names):
+        results = read(sorted(folder.rglob(f"results/{suite}/{name}.*.jsonl")), cases)
+        save(results, RESULTS / suite / f"{name}.jsonl")
+        counts[name] = len(results)
+    for name in sorted({path.name for path in folder.rglob("recordings/*.jsonl.gz")}):
+        whole = Recording(RECORDINGS / name)
+        for path in folder.rglob(f"recordings/{name}"):
+            whole.entries.update(Recording(path).entries)
+        whole.save()
+    return counts
+
+
 def table(results: list[Result]) -> pd.DataFrame:
     """One row per case, for slicing."""
     return pd.DataFrame({

@@ -1,0 +1,5 @@
+based_on: v2
+change: >
+  Code works out what it can. v1 got 0 of 8 fiscal quarters right, because it used calendar quarters. Now the question comes
+  with the dates of the periods and the tier, region and contract of the customers it mentions.
+context_card: true

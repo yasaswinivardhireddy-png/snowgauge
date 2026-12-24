@@ -21,7 +21,7 @@ class AgentVersion:
     change: str = ""  # what is different from the version it is based on, and which failures that should fix
     based_on: str | None = None
     retrieval: RetrievalSettings = field(default_factory=RetrievalSettings)
-    fuzzy_names: bool = False  # accept shortened and misspelled names, and suggest names when there is no match
+    strict_tools: bool = False  # check every filter value, resolve names and explain what is wrong with a call
     verbose_metrics: bool = False  # put the definition of every metric into the tool description
     context_card: bool = False  # tell the model which customers and periods the question mentions
     verify: int = 0  # how often an answer with unsupported numbers goes back to the model
