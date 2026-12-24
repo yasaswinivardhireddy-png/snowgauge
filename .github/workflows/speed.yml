@@ -1,0 +1,27 @@
+name: Model speed
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: ${{ matrix.runner }} ${{ matrix.file }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+        file: [Qwen3.5-4B-Q4_K_M.gguf, Qwen3.5-9B-Q4_K_M.gguf]
+    env:
+      LLAMA: b13705
+    steps:
+      - run: |
+          arch=$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x64)
+          curl -sSL --fail "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-ubuntu-$arch.tar.gz" | tar xz
+          repo=$(echo "${{ matrix.file }}" | sed 's/-Q4_K_M.gguf/-GGUF/')
+          time curl -sSL --fail --retry 5 -o model.gguf "https://huggingface.co/unsloth/$repo/resolve/main/${{ matrix.file }}"
+          lscpu | grep -E "Model name|^CPU\(s\)|Flags" | cut -c1-300; free -g | head -2
+          "$(find . -name llama-bench | head -1)" -m model.gguf -t 4 -p 512 -n 48 -r 2
