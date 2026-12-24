@@ -1,0 +1,95 @@
+# The semantic layer: what each business metric means, which table it comes from and how it may be split.
+# The agent picks a metric, filters and dates from this file. It never writes SQL itself.
+
+metrics:
+  revenue:
+    description: Net sales in USD (quantity x unit price less discounts), by order date.
+    table: SALES
+    date: ORDER_DATE
+    unit: USD
+    value: { sum: NET_AMOUNT }
+  orders:
+    description: Number of orders, by order date.
+    table: SALES
+    date: ORDER_DATE
+    unit: orders
+    value: { count_distinct: ORDER_ID }
+  units_sold:
+    description: Number of units sold, by order date.
+    table: SALES
+    date: ORDER_DATE
+    unit: units
+    value: { sum: QUANTITY }
+  average_order_value:
+    description: Revenue per order in USD, by order date.
+    table: SALES
+    date: ORDER_DATE
+    unit: USD
+    value: { sum: NET_AMOUNT, per_distinct: ORDER_ID }
+  on_time_rate:
+    description: Percentage of delivered orders that arrived on or before the promised date, by delivery date.
+    table: SHIPMENTS
+    date: DELIVERED_DATE
+    unit: percent
+    value: { avg: ON_TIME, times: 100 }
+  late_deliveries:
+    description: Number of orders delivered after the promised date, by delivery date.
+    table: SHIPMENTS
+    date: DELIVERED_DATE
+    unit: orders
+    value: { sum: LATE }
+  average_delivery_days:
+    description: Average number of days from order to delivery, by delivery date.
+    table: SHIPMENTS
+    date: DELIVERED_DATE
+    unit: days
+    value: { avg: DAYS_TO_DELIVER }
+  freight_cost:
+    description: Freight in USD charged on delivered orders, by delivery date.
+    table: SHIPMENTS
+    date: DELIVERED_DATE
+    unit: USD
+    value: { sum: FREIGHT_COST }
+  returns:
+    description: Number of returns, by return date.
+    table: RETURNED
+    date: RETURN_DATE
+    unit: returns
+    value: { count_distinct: RETURN_ID }
+  refunds:
+    description: Refunds paid in USD, by return date.
+    table: RETURNED
+    date: RETURN_DATE
+    unit: USD
+    value: { sum: REFUND_AMOUNT }
+  tickets_opened:
+    description: Number of support tickets, by the date they were opened.
+    table: SUPPORT
+    date: OPENED_DATE
+    unit: tickets
+    value: { count_distinct: TICKET_ID }
+  average_resolution_hours:
+    description: Average hours from opening to closing a support ticket, by the date it was opened.
+    table: SUPPORT
+    date: OPENED_DATE
+    unit: hours
+    value: { avg: RESOLUTION_HOURS }
+  csat:
+    description: Average customer satisfaction score of closed tickets, from 1 to 5, by the date they were opened.
+    table: SUPPORT
+    date: OPENED_DATE
+    unit: points
+    value: { avg: CSAT }
+
+dimensions:
+  customer: { column: CUSTOMER, tables: [SALES, SHIPMENTS, RETURNED, SUPPORT] }
+  segment: { column: SEGMENT, tables: [SALES, SHIPMENTS, RETURNED, SUPPORT] }
+  region: { column: REGION, tables: [SALES, SHIPMENTS, RETURNED, SUPPORT] }
+  tier: { column: TIER, tables: [SALES, SHIPMENTS, RETURNED, SUPPORT] }
+  carrier: { column: CARRIER, tables: [SALES, SHIPMENTS, RETURNED] }
+  product: { column: PRODUCT, tables: [SALES, RETURNED] }
+  category: { column: CATEGORY, tables: [SALES, RETURNED] }
+  reason: { column: REASON, tables: [RETURNED] }
+  priority: { column: PRIORITY, tables: [SUPPORT] }
+  topic: { column: TOPIC, tables: [SUPPORT] }
+  month: { month_of: date, tables: [SALES, SHIPMENTS, RETURNED, SUPPORT] }

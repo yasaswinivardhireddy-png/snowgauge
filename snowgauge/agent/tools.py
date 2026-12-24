@@ -1,0 +1,275 @@
+"""The tools of the agent. All of them only read."""
+
+import ast
+import json
+import operator
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from typing import Any
+
+from snowflake.snowpark import Session
+from snowflake.snowpark import functions as F
+
+from ..retrieval.search import Chunk, Retriever
+from ..warehouse import semantic
+from ..warehouse.names import resolve
+from ..warehouse.semantic import MetricQuery, QueryError
+
+# Filter values people type, and where the official spelling is found.
+NAMED = {
+    "customer": ("CUSTOMERS", "CUSTOMER"),
+    "carrier": ("ORDERS", "CARRIER"),
+    "product": ("PRODUCTS", "PRODUCT"),
+    "category": ("PRODUCTS", "CATEGORY"),
+}
+
+
+class ToolError(ValueError):
+    """The call was wrong. The message goes back to the model."""
+
+
+@dataclass
+class ToolResult:
+    text: str  # what the model sees
+    chunks: list[Chunk] = field(default_factory=list)
+    values: list[dict[str, Any]] = field(default_factory=list)  # every number that came from the warehouse
+    sql: str | None = None
+
+
+_OPERATORS: dict[type[ast.AST], Callable[..., Any]] = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
+    ast.USub: operator.neg, ast.UAdd: operator.pos,
+    ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge,
+    ast.Eq: operator.eq, ast.NotEq: operator.ne,
+}  # fmt: skip
+_FUNCTIONS: dict[str, Callable[..., Any]] = {
+    "round": round, "abs": abs, "min": min, "max": max,
+    "days_between": lambda a, b: (date.fromisoformat(b) - date.fromisoformat(a)).days,
+    "add_days": lambda day, n: (date.fromisoformat(day) + timedelta(days=int(n))).isoformat(),
+}  # fmt: skip
+
+
+def calculate(expression: str) -> str:
+    """Evaluates arithmetic and date expressions. Walks the syntax tree, so nothing else can run."""
+
+    def value(node: ast.AST) -> Any:
+        match node:
+            case ast.Expression(body=body):
+                return value(body)
+            case ast.Constant(value=constant) if isinstance(constant, int | float | str) and not isinstance(
+                constant, bool
+            ):
+                return constant
+            case ast.BinOp(left=left, op=op, right=right) if type(op) in _OPERATORS:
+                return _OPERATORS[type(op)](value(left), value(right))
+            case ast.UnaryOp(op=op, operand=operand) if type(op) in _OPERATORS:
+                return _OPERATORS[type(op)](value(operand))
+            case ast.Compare(left=left, ops=[op], comparators=[right]) if type(op) in _OPERATORS:
+                return _OPERATORS[type(op)](value(left), value(right))
+            case ast.Call(func=ast.Name(id=name), args=args, keywords=[]) if name in _FUNCTIONS:
+                return _FUNCTIONS[name](*(value(arg) for arg in args))
+        raise ToolError(
+            f"Not supported: {ast.unparse(node)[:80]}. Use + - * / ( ), comparisons, {', '.join(_FUNCTIONS)}."
+        )
+
+    if len(expression) > 300:
+        raise ToolError("The expression is too long.")
+    try:
+        result = value(ast.parse(expression.strip().replace("%", "/100").replace("$", ""), mode="eval"))
+    except ToolError:
+        raise
+    except (SyntaxError, TypeError, ValueError, ZeroDivisionError, OverflowError) as error:
+        raise ToolError(
+            f"Cannot evaluate this: {error}. Write numbers without units and dates as '2026-10-31'."
+        ) from error
+    return f"{result:.4f}".rstrip("0").rstrip(".") if isinstance(result, float) else str(result).lower()
+
+
+def _day(text: Any, name: str) -> date | None:
+    if text in (None, ""):
+        return None
+    try:
+        return date.fromisoformat(str(text))
+    except ValueError as error:
+        raise ToolError(f"{name} must look like 2026-10-31.") from error
+
+
+class Toolbox:
+    def __init__(self, session: Session, retriever: Retriever, fuzzy_names: bool, verbose_metrics: bool) -> None:
+        self.session = session
+        self.retriever = retriever
+        self.fuzzy_names = fuzzy_names
+        self.verbose_metrics = verbose_metrics
+
+    def schemas(self) -> list[dict[str, Any]]:
+        metrics = semantic.model()["metrics"]
+        described = (
+            "".join(f"\n- {name}: {m['description']}" for name, m in metrics.items()) if self.verbose_metrics else ""
+        )
+        filters = {name: {"type": "string"} for name in semantic.model()["dimensions"] if name != "month"}
+        text = {"type": "string"}
+        search = {"query": text}
+        if self.retriever.settings.scoped:
+            search["customer"] = {
+                "type": "string",
+                "description": "Set this when the question is about one customer, to include its contract.",
+            }
+        return [
+            _tool("search_documents", "Search policies, contracts and procedures.", search, ["query"]),
+            _tool(
+                "query_metric",
+                "Get a business metric from the data warehouse." + described,
+                {
+                    "metric": {"type": "string", "enum": list(metrics)},
+                    "filters": {"type": "object", "properties": filters, "additionalProperties": False},
+                    "start_date": {"type": "string", "description": "First day, YYYY-MM-DD"},
+                    "end_date": {"type": "string", "description": "Last day, YYYY-MM-DD"},
+                    "group_by": {"type": "string", "enum": list(semantic.model()["dimensions"])},
+                    "order": {"type": "string", "enum": ["highest_first", "lowest_first"]},
+                    "limit": {"type": "integer"},
+                },
+                ["metric"],
+            ),
+            _tool("get_customer", "Get the tier, segment and region of a customer.", {"name": text}, ["name"]),
+            _tool(
+                "get_order",
+                "Get one order with its dates, status and items.",
+                {"order_id": {"type": "integer"}},
+                ["order_id"],
+            ),
+            _tool(
+                "calculate",
+                "Evaluate arithmetic, comparisons and dates, for example (120.5 - 98) / 98 * 100, "
+                "days_between('2026-10-01', '2026-12-01') or add_days('2026-10-01', 30).",
+                {"expression": text},
+                ["expression"],
+            ),
+            _tool(
+                "answer",
+                "Give the final answer.",
+                {
+                    "status": {"type": "string", "enum": ["answered", "not_available", "refused"]},
+                    "value": {
+                        "type": "string",
+                        "description": "Only the result: a number without unit, a name, a date as YYYY-MM-DD, yes or "
+                        "no. Empty if there is none.",
+                    },
+                    "answer": {"type": "string", "description": "One or two sentences for the colleague."},
+                },
+                ["status", "value", "answer"],
+            ),
+        ]
+
+    def run(self, name: str, arguments: Mapping[str, Any]) -> ToolResult:
+        try:
+            match name:
+                case "search_documents":
+                    return self._search(arguments)
+                case "query_metric":
+                    return self._metric(arguments)
+                case "get_customer":
+                    return self._customer(arguments)
+                case "get_order":
+                    return self._order(arguments)
+                case "calculate":
+                    return ToolResult(calculate(str(arguments.get("expression", ""))))
+        except (ToolError, QueryError) as error:
+            return ToolResult(f"Error: {error}")
+        return ToolResult(f"Error: there is no tool called '{name}'.")
+
+    def official_name(self, kind: str, text: str) -> str:
+        if not self.fuzzy_names or kind not in NAMED:
+            return text
+        found = resolve(self.session, *NAMED[kind], text)
+        if found.name:
+            return found.name
+        hint = (
+            f"Did you mean {' or '.join(found.candidates)}?" if found.candidates else "Nothing similar exists either."
+        )
+        raise ToolError(f"There is no {kind} called '{text}'. {hint}")
+
+    def _search(self, arguments: Mapping[str, Any]) -> ToolResult:
+        customer = arguments.get("customer")
+        if customer and self.retriever.settings.scoped:
+            customer = self.official_name("customer", str(customer))
+        chunks = self.retriever.search(str(arguments.get("query", "")), customer)
+        if not chunks:
+            return ToolResult("No documents found.")
+        text = "\n".join(f"[{c.document.id}] {c.document.title} - {c.heading}\n{c.text}" for c in chunks)
+        return ToolResult(text, chunks=chunks)
+
+    def _metric(self, arguments: Mapping[str, Any]) -> ToolResult:
+        given = arguments.get("filters") or {}
+        if not isinstance(given, Mapping):
+            raise ToolError("filters must be an object.")
+        filters = {k: self.official_name(k, str(v)) for k, v in given.items() if v not in (None, "")}
+        query = MetricQuery(
+            metric=str(arguments.get("metric", "")),
+            filters=filters,
+            start=_day(arguments.get("start_date"), "start_date"),
+            end=_day(arguments.get("end_date"), "end_date"),
+            group_by=arguments.get("group_by") or None,
+            ascending=arguments.get("order") == "lowest_first",
+            limit=max(1, min(int(arguments.get("limit") or 12), semantic.MAX_GROUPS)),
+        )
+        result = semantic.run(self.session, query)
+        shown: dict[str, Any] = {"metric": query.metric, "unit": result.unit}
+        if filters:
+            shown["filters"] = filters
+        if query.start or query.end:
+            shown["period"] = f"{query.start or 'first record'} to {query.end or 'last record'}"
+        if query.group_by:
+            shown["rows"] = {str(row[query.group_by]): row["value"] for row in result.rows}
+        else:
+            shown["value"] = result.rows[0]["value"] if result.rows else None
+        shown["records"] = result.records
+        values = [
+            {"metric": query.metric, "key": row.get(query.group_by or ""), "value": row["value"]} for row in result.rows
+        ]
+        return ToolResult(json.dumps(shown, ensure_ascii=False), values=values, sql=result.sql)
+
+    def _customer(self, arguments: Mapping[str, Any]) -> ToolResult:
+        name = self.official_name("customer", str(arguments.get("name", "")))
+        found = self.session.table("CUSTOMERS").filter(F.col("CUSTOMER") == F.lit(name)).collect()
+        if not found:
+            return ToolResult(f"Error: there is no customer called '{name}'.")
+        shown = {key.lower(): found[0][key] for key in ("CUSTOMER", "TIER", "SEGMENT", "REGION")}
+        return ToolResult(json.dumps(shown, ensure_ascii=False))
+
+    def _order(self, arguments: Mapping[str, Any]) -> ToolResult:
+        number = re.sub(r"\D", "", str(arguments.get("order_id", "")))
+        orders = self.session.table("ORDERS").filter(F.col("ORDER_ID") == F.lit(int(number or 0))).collect()
+        if not orders:
+            return ToolResult(f"Error: there is no order {number}.")
+        order = orders[0]
+        customers = (
+            self.session.table("CUSTOMERS").filter(F.col("CUSTOMER_ID") == F.lit(int(order["CUSTOMER_ID"]))).collect()
+        )
+        lines = self.session.table("ORDER_LINES").filter(F.col("ORDER_ID") == F.lit(int(order["ORDER_ID"])))
+        items = lines.join(self.session.table("PRODUCTS"), "PRODUCT_ID").sort("LINE_NO").collect()
+        shown = {
+            "order_id": int(order["ORDER_ID"]),
+            "customer": customers[0]["CUSTOMER"],
+            "tier": customers[0]["TIER"],
+            "status": order["STATUS"],
+            "order_date": str(order["ORDER_DATE"]),
+            "promised_date": str(order["PROMISED_DATE"]),
+            "delivered_date": str(order["DELIVERED_DATE"]) if order["DELIVERED_DATE"] else None,
+            "carrier": order["CARRIER"],
+            "freight_cost": round(float(order["FREIGHT_COST"]), 2),
+            "items": [
+                {"product": i["PRODUCT"], "category": i["CATEGORY"], "quantity": int(i["QUANTITY"]),
+                 "net_amount": round(float(i["NET_AMOUNT"]), 2)}
+                for i in items
+            ],
+        }  # fmt: skip
+        return ToolResult(
+            json.dumps(shown, ensure_ascii=False), values=[{"metric": "order", "key": None, "value": int(number)}]
+        )
+
+
+def _tool(name: str, description: str, properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
+    parameters = {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
+    return {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}

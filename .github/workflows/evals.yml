@@ -1,0 +1,94 @@
+name: Evals
+
+# Runs agent versions with real models, split over many runners. Recorded answers and results come back as an artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "Versions to run, for example: v1 v2 v2@qwen3.5-9b"
+        required: true
+      suite:
+        description: dev or test
+        default: dev
+      shards:
+        description: Runners per version
+        default: "8"
+
+permissions:
+  contents: read
+
+env:
+  LLAMA: b13705
+  HF: https://huggingface.co
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          RUNS: ${{ inputs.runs }}
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'EOF'
+          import json, os
+          files = {
+              "qwen3.5-2b": "unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf",
+              "qwen3.5-4b": "unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf",
+              "qwen3.5-9b": "unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf",
+          }
+          count = int(os.environ["SHARDS"])
+          jobs = []
+          for run in os.environ["RUNS"].split():
+              version, _, model = run.partition("@")
+              model = model or "qwen3.5-4b"
+              jobs += [{"run": run, "version": version, "model": model, "file": files[model], "shard": f"{i}/{count}", "part": i}
+                       for i in range(1, count + 1)]
+          print("matrix=" + json.dumps({"include": jobs}))
+          EOF
+
+  run:
+    name: ${{ matrix.run }} ${{ matrix.shard }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with: { python-version: "3.12", enable-cache: true }
+      - run: uv venv && uv pip install -e .
+      - name: Start the models
+        run: |
+          mkdir -p /tmp/m && cd /tmp/m
+          curl -sSL --fail "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-ubuntu-x64.tar.gz" | tar xz
+          curl -sSL --fail --retry 5 -o embed.gguf "$HF/CompendiumLabs/bge-small-en-v1.5-gguf/resolve/main/bge-small-en-v1.5-q8_0.gguf"
+          curl -sSL --fail --retry 5 -o chat.gguf "$HF/${{ matrix.file }}"
+          server=$(find . -name llama-server | head -1)
+          nohup "$server" -m embed.gguf --port 8081 --embedding --pooling cls -c 4096 -np 1 -t 4 --no-webui > embed.log 2>&1 &
+          nohup "$server" -m chat.gguf --port 8080 -c 16384 -np 1 -t 4 --jinja --no-webui > chat.log 2>&1 &
+          for port in 8081 8080; do
+            timeout 180 bash -c "until curl -sf localhost:$port/health > /dev/null; do sleep 1; done"
+          done
+      - name: Run the evals
+        env:
+          SNOWGAUGE_MODELS: ${{ matrix.model }}=http://127.0.0.1:8080/v1
+          SNOWGAUGE_EMBEDDINGS: bge-small-en-v1.5=http://127.0.0.1:8081/v1
+        run: >
+          uv run --no-sync snowgauge eval --version "${{ matrix.version }}" --model "${{ matrix.model }}"
+          --suite "${{ inputs.suite }}" --shard "${{ matrix.shard }}"
+          --out "evals/results/${{ inputs.suite }}/${{ matrix.run }}.${{ matrix.part }}.jsonl"
+      - if: failure()
+        run: tail -n 30 /tmp/m/chat.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: part-${{ matrix.run }}-${{ matrix.part }}
+          path: |
+            evals/results/${{ inputs.suite }}/*.${{ matrix.part }}.jsonl
+            evals/recordings/
+          retention-days: 7
