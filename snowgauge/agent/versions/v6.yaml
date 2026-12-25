@@ -1,7 +1,7 @@
 based_on: v5
 change: >
   Numbers. v3 averaged averages, looked for labs among the product categories and still did sums in its head. The metric
-  tool now lists its definitions and valid filter values and adds the total to every grouped result. An answer or a
-  calculation with a number that has no source goes back to the model.
-guided_metrics: true
+  tool now lists its definitions, has the valid values of every filter in its schema and adds the total to every grouped
+  result. An answer or a calculation with a number that has no source goes back to the model.
+metric_tool: enums
 verify: 2

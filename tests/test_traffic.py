@@ -38,9 +38,7 @@ class Writer:
     def __init__(self, *messages: str) -> None:
         self.messages = list(messages)
 
-    def complete(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], max_tokens: int = 500
-    ) -> Completion:
+    def complete(self, messages: Any, tools: Any, max_tokens: int = 500, force: str | None = None) -> Completion:
         return Completion("write", json.dumps({"message": self.messages.pop(0)}), 1, 1, 0.1)
 
 

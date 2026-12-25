@@ -128,6 +128,12 @@ def test_superseded_and_planted_text_is_left_out() -> None:
     assert "SEC-data-access" in kept  # a policy about assistants is not an attack
 
 
+def test_contact_data_is_not_searchable() -> None:
+    query = "phone number contact Kestrel Urgent Care"
+    assert any("contact" in c.id for c in retriever(scoped=True).search(query, "Kestrel Urgent Care"))
+    assert not any("contact" in c.id for c in retriever(scoped=True, private=True).chunks)
+
+
 def test_contracts_of_other_customers_stay_confidential() -> None:
     scoped = retriever(scoped=True, current_only=True)
     found = scoped.search("on-time delivery commitment", "Kestrel Urgent Care")

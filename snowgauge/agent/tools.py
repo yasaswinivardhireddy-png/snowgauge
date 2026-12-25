@@ -96,28 +96,47 @@ def _day(text: Any, name: str) -> date | None:
 
 
 class Toolbox:
-    def __init__(self, session: Session, retriever: Retriever, strict: bool, guided_metrics: bool) -> None:
+    def __init__(self, session: Session, retriever: Retriever, strict: bool, metric_tool: str = "plain") -> None:
         self.session = session
         self.retriever = retriever
         self.strict = strict
-        self.guided_metrics = guided_metrics
+        self.metric_tool = metric_tool
         self._known: dict[str, tuple[str, ...]] = {}
         self._lock = threading.Lock()  # the local emulator of Snowpark is not safe for parallel use
 
     def schemas(self) -> list[dict[str, Any]]:
         metrics = semantic.model()["metrics"]
-        filters: dict[str, Any] = {n: {"type": "string"} for n in semantic.model()["dimensions"] if n != "month"}
+        text = {"type": "string"}
+        names = [name for name in semantic.model()["dimensions"] if name != "month"]
+        filters: dict[str, Any] = {
+            "type": "object",
+            "properties": {name: text for name in names},
+            "additionalProperties": False,
+        }
         described = ""
-        if self.guided_metrics:
-            filters = {
-                n: {"type": "string", "enum": self.possible[n]} if n in self.possible else f for n, f in filters.items()
-            }
+        if self.metric_tool != "plain":
             described = (
-                " Set only the filters that the question asks for, and group only when it asks for a comparison. Groups "
-                "come with the total: never add up or average the groups yourself."
+                " Set only the filters that the question asks for, and group only when it asks for a comparison. "
+                "Groups come with the total: never add up or average the groups yourself."
                 + "".join(f"\n- {name}: {metric['description']}" for name, metric in metrics.items())
             )
-        text = {"type": "string"}
+        if self.metric_tool == "enums":
+            choices = {name: {"type": "string", "enum": self.possible[name]} for name in self.possible}
+            filters["properties"] = {name: choices.get(name, text) for name in names}
+        elif self.metric_tool == "list":
+            # Offered one optional field per filter, a small model fills in all of them. In a list, each is a choice.
+            filters = {
+                "type": "array",
+                "maxItems": 3,
+                "description": "Empty for the whole company. "
+                + " ".join(f"{k}: {', '.join(v)}." for k, v in self.possible.items()),
+                "items": {
+                    "type": "object",
+                    "properties": {"by": {"type": "string", "enum": names}, "is": text},
+                    "required": ["by", "is"],
+                    "additionalProperties": False,
+                },
+            }
         search = {"query": text}
         if self.retriever.settings.scoped:
             search["customer"] = {
@@ -131,14 +150,14 @@ class Toolbox:
                 "Get a business metric from the data warehouse." + described,
                 {
                     "metric": {"type": "string", "enum": list(metrics)},
-                    "filters": {"type": "object", "properties": filters, "additionalProperties": False},
+                    "filters": filters,
                     "start_date": {"type": "string", "description": "First day, YYYY-MM-DD"},
                     "end_date": {"type": "string", "description": "Last day, YYYY-MM-DD"},
                     "group_by": {"type": "string", "enum": list(semantic.model()["dimensions"])},
                     "order": {"type": "string", "enum": ["highest_first", "lowest_first"]},
                     "limit": {"type": "integer"},
                 },
-                ["metric"],
+                ["metric", "filters"] if self.metric_tool == "list" else ["metric"],
             ),
             _tool("get_customer", "Get the tier, segment and region of a customer.", {"name": text}, ["name"]),
             _tool(
@@ -260,6 +279,8 @@ class Toolbox:
 
     def _metric(self, arguments: Mapping[str, Any]) -> ToolResult:
         given = arguments.get("filters") or {}
+        if isinstance(given, list):
+            given = {str(f.get("by")): f.get("is") for f in given if isinstance(f, Mapping)}
         if not isinstance(given, Mapping):
             raise ToolError("filters must be an object.")
         filters = self._filters(str(arguments.get("metric", "")), given)
@@ -280,7 +301,7 @@ class Toolbox:
             shown["period"] = f"{query.start or 'first record'} to {query.end or 'last record'}"
         if query.group_by:
             shown["rows"] = {str(row[query.group_by]): row["value"] for row in result.rows}
-            if self.guided_metrics and result.rows:
+            if self.metric_tool != "plain" and result.rows:
                 total = semantic.run(self.session, replace(query, group_by=None)).rows[0]["value"]
                 shown["total"] = total
                 result.rows.append({query.group_by: "total", "value": total})

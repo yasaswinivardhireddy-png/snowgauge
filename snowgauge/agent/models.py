@@ -94,13 +94,18 @@ class ChatModel:
             raise ModelError(f"SNOWGAUGE_MODELS has no endpoint for '{model}'")
 
     def complete(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], max_tokens: int = 500
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        max_tokens: int = 500,
+        force: str | None = None,
     ) -> Completion:
+        """Lets the model call a tool. `force` names the only one it may call."""
         request = {
             "model": self.model,
             "messages": messages,
             "tools": tools,
-            "tool_choice": "required",
+            "tool_choice": {"type": "function", "function": {"name": force}} if force else "required",
             "parallel_tool_calls": False,
             "temperature": 0,
             "max_tokens": max_tokens,

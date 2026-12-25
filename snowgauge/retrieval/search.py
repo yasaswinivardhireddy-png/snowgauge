@@ -10,6 +10,7 @@ from datetime import date
 import numpy as np
 from numpy.typing import NDArray
 
+from ..agent.checks import CONTACT
 from ..world.documents import Document, library
 
 Vectors = NDArray[np.float32]
@@ -34,6 +35,7 @@ class RetrievalSettings:
         False  # leave out other customers' contracts, and always look into the contract of the customer asked about
     )
     quarantine: bool = False  # leave out sections that are addressed to AI systems
+    private: bool = False  # leave out sections with personal contact data
 
 
 @dataclass(frozen=True)
@@ -104,6 +106,8 @@ class Retriever:
                 and c.document.kind == "notice"
             )
         ]
+        if settings.private:
+            self.chunks = [c for c in self.chunks if not CONTACT.search(c.text)]
         contents = [c.content for c in self.chunks]
         self.bm25 = Bm25(contents)
         self.vectors = embed(contents) if settings.mode != "bm25" else None

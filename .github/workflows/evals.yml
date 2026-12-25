@@ -8,7 +8,7 @@ on:
         description: "Versions to run, for example: v1 v2 v2@qwen3.5-9b"
         required: true
       suite:
-        description: dev or test
+        description: dev, test, traffic or traces
         default: dev
       shards:
         description: Runners per version
@@ -71,7 +71,7 @@ jobs:
           curl -sSL --fail --retry 5 -o chat.gguf "$HF/${{ matrix.file }}"
           server=$(find . -name llama-server | head -1)
           nohup "$server" -m embed.gguf --port 8081 --embedding --pooling cls -c 4096 -np 1 -t 4 --no-webui > embed.log 2>&1 &
-          nohup "$server" -m chat.gguf --port 8080 -c 16384 -np 1 -t 4 --jinja --no-webui > chat.log 2>&1 &
+          nohup "$server" -m chat.gguf --port 8080 -c 49152 -np 3 -t 4 --jinja --no-webui > chat.log 2>&1 &
           for port in 8081 8080; do
             timeout 180 bash -c "until curl -sf localhost:$port/health > /dev/null; do sleep 1; done"
           done
@@ -81,7 +81,7 @@ jobs:
           SNOWGAUGE_EMBEDDINGS: bge-small-en-v1.5=http://127.0.0.1:8081/v1
         run: >
           uv run --no-sync snowgauge eval --version "${{ matrix.version }}" --model "${{ matrix.model }}"
-          --suite "${{ inputs.suite }}" --shard "${{ matrix.shard }}"
+          --suite "${{ inputs.suite }}" --shard "${{ matrix.shard }}" --parallel 3
           --out "evals/results/${{ inputs.suite }}/${{ matrix.run }}.${{ matrix.part }}.jsonl"
       - if: failure()
         run: tail -n 30 /tmp/m/chat.log

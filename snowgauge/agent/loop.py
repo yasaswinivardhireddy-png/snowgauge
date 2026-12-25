@@ -20,6 +20,7 @@ from .tools import Toolbox, ToolResult
 from .version import AgentVersion
 
 tracer = otel.get_tracer("snowgauge")
+SEARCH_LIMIT = "Error: you have used up your searches. Answer now."
 MONTH_NAMES = checks.MONTHS.split("|")
 
 
@@ -27,7 +28,11 @@ class Model(Protocol):
     model: str
 
     def complete(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], max_tokens: int = 500
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        max_tokens: int = 500,
+        force: str | None = None,
     ) -> Completion: ...
 
 
@@ -111,7 +116,7 @@ class Agent:
         self.model = model
         self.today = today
         self.tools = Toolbox(
-            session, Retriever(embed, version.retrieval, today), version.strict_tools, version.guided_metrics
+            session, Retriever(embed, version.retrieval, today), version.strict_tools, version.metric_tool
         )
         self.schemas = self.tools.schemas()
         rows = session.table("CUSTOMERS").select("CUSTOMER", "TIER", "REGION").collect() if version.context_card else []
@@ -166,7 +171,9 @@ class Agent:
         ]
         corrections = self.version.verify
         for turn in range(1, self.version.max_turns + 1):
-            completion = self._think(messages)
+            # An agent that has used up its turns or searches has to conclude, if only that there is no answer.
+            force = self.version.conclude and (turn == self.version.max_turns or self._out_of_searches(run.steps[-1:]))
+            completion = self._think(messages, "answer" if force else None)
             step = Step(completion.tool or "none", {}, "", prompt_tokens=completion.prompt_tokens,
                         completion_tokens=completion.completion_tokens, model_seconds=completion.seconds)  # fmt: skip
             run.steps.append(step)
@@ -193,6 +200,10 @@ class Agent:
                     "Error: you already made this call and the result will be the same. Change it, try another tool, "
                     "or answer with the status not_available if the information does not exist."
                 )
+            elif not step.result and self._over_budget(step, run.steps):
+                step.result = (
+                    f"{SEARCH_LIMIT} If what you found does not answer the question, the status is not_available."
+                )
             elif not step.result and self.version.verify and (invented := self._invented(step, run)):
                 step.result = f"Error: {invented} is in no tool result. Look it up first."
             elif not step.result:
@@ -203,6 +214,14 @@ class Agent:
             function = {"name": step.tool, "arguments": completion.arguments}
             messages.append({"role": "assistant", "content": "", "tool_calls": [{**call, "function": function}]})
             messages.append({"role": "tool", "tool_call_id": f"call_{turn}", "content": step.result})
+
+    def _over_budget(self, step: Step, steps: list[Step]) -> bool:
+        searches = sum(s.tool == "search_documents" for s in steps)
+        return step.tool == "search_documents" and 0 < self.version.max_searches < searches
+
+    @staticmethod
+    def _out_of_searches(last: list[Step]) -> bool:
+        return bool(last) and last[0].result.startswith(SEARCH_LIMIT)
 
     @staticmethod
     def _invented(step: Step, run: Trace) -> str:
@@ -215,9 +234,9 @@ class Agent:
     def _repeated(step: Step, earlier: list[Step]) -> bool:
         return any((step.tool, step.arguments) == (other.tool, other.arguments) for other in earlier)
 
-    def _think(self, messages: list[dict[str, Any]]) -> Completion:
+    def _think(self, messages: list[dict[str, Any]], force: str | None = None) -> Completion:
         with tracer.start_as_current_span(f"chat {self.model.model}") as span:
-            completion = self.model.complete(messages, self.schemas)
+            completion = self.model.complete(messages, self.schemas, force=force)
             span.set_attributes(
                 {
                     "gen_ai.operation.name": "chat",

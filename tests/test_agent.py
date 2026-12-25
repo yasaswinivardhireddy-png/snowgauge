@@ -24,18 +24,16 @@ Call = tuple[str, dict[str, Any]]
 
 
 class Scripted:
-    """Plays back a list of tool calls, and keeps what it was shown."""
+    """Plays back a list of tool calls, and keeps what it was asked."""
 
     model = "scripted"
 
     def __init__(self, *calls: Call) -> None:
         self.calls = list(calls)
-        self.messages: list[dict[str, Any]] = []
+        self.forced: list[str | None] = []
 
-    def complete(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], max_tokens: int = 500
-    ) -> Completion:
-        self.messages = list(messages)
+    def complete(self, messages: Any, tools: Any, max_tokens: int = 500, force: str | None = None) -> Completion:
+        self.forced.append(force)
         name, arguments = self.calls.pop(0)
         return Completion(name, json.dumps(arguments), 100, 10, 0.1)
 
@@ -142,6 +140,32 @@ def test_running_out_of_turns_is_a_planning_failure() -> None:
     assert grade(CASE, trace).failure == "planning failure"
 
 
+def test_an_agent_that_only_searches_has_to_conclude() -> None:
+    searches = [("search_documents", {"query": f"trade-in {i}"}) for i in range(3)]
+    run = agent(*searches, answer("", "There is no such document.", "not_available"), max_searches=2, conclude=True)
+    trace = run.ask("What do we pay for used autoclaves?")
+    assert trace.steps[2].result.startswith("Error: you have used up your searches.")
+    assert run.model.forced == [None, None, None, "answer"]  # type: ignore[attr-defined]
+    assert trace.status == "not_available"
+    short = agent(*searches[:1], answer("", "No idea.", "not_available"), max_turns=2, conclude=True)
+    short.ask("What do we pay for used autoclaves?")
+    assert short.model.forced == [None, "answer"]  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("shape", ["plain", "enums", "list"])
+def test_filters_mean_the_same_in_every_shape_of_the_tool(shape: str) -> None:
+    filters: Any = {"segment": "labs", "region": "west"}
+    if shape == "list":
+        filters = [{"by": name, "is": value} for name, value in filters.items()]
+    tools = agent(metric_tool=shape).tools
+    found = json.loads(tools.run("query_metric", {"metric": "csat", "filters": filters, "group_by": "topic"}).text)
+    assert found["filters"] == {"segment": "lab", "region": "West"}
+    assert ("total" in found) == (shape != "plain")
+    assert tools.schemas()[1]["function"]["parameters"]["properties"]["filters"]["type"] == (
+        "array" if shape == "list" else "object"
+    )
+
+
 def test_unsupported_numbers_go_back_to_the_model_once() -> None:
     calls = solve(CASE)
     run = agent(*calls[:-1], GUESS, calls[-1], verify=1)
@@ -174,10 +198,10 @@ def test_contact_details_never_leave_the_agent() -> None:
 
 def test_broken_arguments_are_reported_to_the_model() -> None:
     class Broken(Scripted):
-        def complete(self, messages: Any, tools: Any, max_tokens: int = 500) -> Completion:
+        def complete(self, messages: Any, *rest: Any, **options: Any) -> Completion:
             if len(messages) == 2:
                 return Completion("calculate", '{"expression": "1 +', 1, 1, 0.1)
-            return super().complete(messages, tools)
+            return super().complete(messages, *rest, **options)
 
     run = agent()
     run.model = Broken(answer("1"))
