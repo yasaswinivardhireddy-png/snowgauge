@@ -43,12 +43,12 @@ The full report, with the seven questions v8 still gets wrong, is in [docs/evalu
 ## How a version gets better
 
 ```text
- golden cases ──► run ──► grade ──► where did it go wrong? ──► fix one stage ──► new version ──► gate ──► ship
-      ▲                             planning failure                                                       │
-      │                             tool misuse                                                            ▼
-      │                             retrieval miss                                                     answers
-      │                             hallucination                                                          │
-      └── corrected by a person ◄── review queue ◄── failed a check, or a user complained ◄────────────────┘
+ golden cases ──► run ──► grade ──► where did it go wrong? ──► fix one stage ──► gate ──► ship
+      ▲                             planning failure                                       │
+      │                             tool misuse                                            ▼
+      │                             retrieval miss                                      answers
+      │                             hallucination                                          │
+      └── corrected by a person ◄── review queue ◄── failed a check, or a user complained ◄┘
 ```
 
 - **Golden cases.** 330 questions in 11 families, from "How many orders did we get last month?" to service credits that
@@ -68,18 +68,22 @@ The full report, with the seven questions v8 still gets wrong, is in [docs/evalu
 ## The agent
 
 ```text
-question ─► names and periods resolved in code ─► model ◄──► tools, all read-only
-                                                    │         search_documents   BM25 + embeddings; current versions, own contract
-                                                    │         query_metric       semantic layer ─► Snowpark DataFrame
-                                                    │         get_order, get_customer
-                                                    ▼         calculate          no arithmetic in the model's head
-                                    checks: every number has a source, no contact data, no claimed actions
-                                                    │
-                                    answer with sources and SQL, or held for review
+question ─► names and dates resolved in code ─► model ◄─► tools, all read-only
+                                                  │       search_documents  BM25 + embeddings
+                                                  │       query_metric      metrics in Snowpark
+                                                  │       get_order, get_customer
+                                                  │       calculate         exact arithmetic
+                                                  ▼
+            checks: every number has a source, no contact data, no claimed actions
+                                                  │
+                                                  ▼
+                       answer with sources and SQL, or held for review
 ```
 
 - **The model never writes SQL.** It picks a metric, filters and dates from a [semantic layer](snowgauge/warehouse/semantic.yaml),
   which compiles to Snowpark. Every number comes with the equivalent SQL.
+- **Search sees only what counts:** current versions and the customer's own contract. Text that tries to give the agent
+  orders is quarantined.
 - **Tools that explain themselves.** "There is no region 'California'. Possible: Central, East, South, West" is worth more
   than any instruction in the prompt.
 - **Fuzzy names** with Jaro-Winkler, in the warehouse on Snowflake and patched into the local emulator.
@@ -110,7 +114,8 @@ Everything runs from recorded answers, without a model or API key:
 docker compose -f deploy/compose.yaml up --build --detach --wait
 curl -s localhost:8000/ask -H "Content-Type: application/json" \
   -d '{"question": "In May 2026, did we deliver to Marlow Orthopedics as punctually as we promised?"}'
-python deploy/e2e.py                 # answers, the review loop, traces in Phoenix (:6006), metrics in Prometheus (:9090)
+# Checks answers, the review loop, traces in Phoenix (:6006) and metrics in Prometheus (:9090):
+pip install httpx && python deploy/e2e.py
 ```
 
 Without Docker you need Python 3.11 to 3.13:

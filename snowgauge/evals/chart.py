@@ -22,7 +22,7 @@ def wrong_answers(title: str, versions: Mapping[str, Mapping[str, int]], questio
     used = [name for name in FAILURES if any(counts.get(name) for counts in versions.values())]
     longest = max(sum(counts.values()) for counts in versions.values()) or 1
     scale = (WIDTH - LABEL - 150) / longest
-    height = TOP + len(versions) * (BAR + GAP) + 40
+    height = TOP + len(versions) * (BAR + GAP)
     label = escape(title)
     style = (
         "text{font:13px system-ui,sans-serif;fill:#24292f}.t{font-weight:600;font-size:15px}"
