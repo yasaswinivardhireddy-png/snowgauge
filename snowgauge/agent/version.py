@@ -28,6 +28,8 @@ class AgentVersion:
     max_turns: int = 8
     max_searches: int = 0  # after this many searches the agent has to conclude; 0 means no limit
     conclude: bool = False  # the last turn can only be an answer
+    exact_dates: bool = False  # spell out the months of the question, and calculate with dates
+    second_look: bool = False  # send back answers that contradict themselves, and stop runs that go in circles
 
 
 @lru_cache(maxsize=64)

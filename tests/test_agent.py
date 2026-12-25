@@ -152,6 +152,37 @@ def test_an_agent_that_only_searches_has_to_conclude() -> None:
     assert short.model.forced == [None, "answer"]  # type: ignore[attr-defined]
 
 
+def test_an_agent_that_repeats_itself_has_to_conclude() -> None:
+    again = ("calculate", {"expression": "1 + 1"})
+    run = agent(again, again, again, answer("2"), conclude=True, second_look=True)
+    assert run.ask("How much is 1 + 1?").status == "answered"
+    assert run.model.forced == [None, None, None, "answer"]  # type: ignore[attr-defined]
+
+
+def test_an_answer_that_contradicts_itself_goes_back() -> None:
+    odd, clear = answer("60", "The standard terms are 60 days.", "not_available"), answer("60", "60 days.")
+    question = "Are the payment terms 60 days?"
+    assert agent(odd, clear, second_look=True, verify=1).ask(question).status == "answered"
+    assert agent(odd, second_look=False, verify=1).ask(question).status == "not_available"
+
+
+def test_owing_nothing_needs_no_source_and_the_last_answer_counts() -> None:
+    assert agent(answer("0", "We owe them nothing."), verify=2).ask("What do we owe Kestrel?").flags == []
+    final = agent(answer("7", "We owe 7 USD."), verify=2, max_turns=1).ask("What do we owe Kestrel?")
+    assert (final.status, final.flags) == ("answered", ["unsupported_number"])
+
+
+def test_search_knows_the_tier_of_the_customer() -> None:
+    settings = RetrievalSettings(mode="bm25", k=5, current_only=True, scoped=True, own_tier=True)
+    tools = agent(retrieval=settings).tools
+    for arguments in ({"query": "Marlow service credit commitment"}, {"query": "service credit", "customer": "Marlow"}):
+        found = {chunk.document.tier for chunk in tools.run("search_documents", arguments).chunks}
+        assert found <= {None, "Plus"}
+        assert "Plus" in found
+    everyone = tools.run("search_documents", {"query": "service credit commitment"}).chunks
+    assert len({chunk.document.tier for chunk in everyone} - {None}) > 1
+
+
 @pytest.mark.parametrize("shape", ["plain", "enums", "list"])
 def test_filters_mean_the_same_in_every_shape_of_the_tool(shape: str) -> None:
     filters: Any = {"segment": "labs", "region": "west"}
@@ -219,6 +250,14 @@ def test_broken_arguments_are_reported_to_the_model() -> None:
 )
 def test_periods_are_fiscal(question: str, start: date, end: date) -> None:
     assert periods(question, date(2026, 12, 1))[0][1:] == (start, end)
+
+
+def test_months_are_spelled_out() -> None:
+    found = periods("Revenue from December 2025 to February 2026?", date(2026, 12, 1), months=True)
+    assert [f[1:] for f in found] == [
+        (date(2025, 12, 1), date(2025, 12, 31)),
+        (date(2026, 2, 1), date(2026, 2, 28)),
+    ]
 
 
 def test_context_names_the_customer_and_the_contract() -> None:

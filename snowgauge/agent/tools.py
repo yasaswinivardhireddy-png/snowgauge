@@ -25,6 +25,10 @@ NAMED = {"customer": ("CUSTOMERS", "CUSTOMER"), "product": ("PRODUCTS", "PRODUCT
 BELONGS_TO_CUSTOMER = ("segment", "region", "tier")
 
 
+ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+BARE_DAY = re.compile(r"(?<![\w'\"-])(\d{4}-\d{2}-\d{2})(?![\w'\"-])")
+
+
 class ToolError(ValueError):
     """The call was wrong. The message goes back to the model."""
 
@@ -50,8 +54,21 @@ _FUNCTIONS: dict[str, Callable[..., Any]] = {
 }  # fmt: skip
 
 
-def calculate(expression: str) -> str:
-    """Evaluates arithmetic and date expressions. Walks the syntax tree, so nothing else can run."""
+def _combine(op: type[ast.AST], left: Any, right: Any) -> Any:
+    """Arithmetic, and what people mean by a date plus some days or by the difference of two dates."""
+    if isinstance(left, str) and ISO_DAY.fullmatch(left):
+        if isinstance(right, str) and op is ast.Sub:
+            return _FUNCTIONS["days_between"](right, left)
+        if isinstance(right, int) and op in (ast.Add, ast.Sub):
+            return _FUNCTIONS["add_days"](left, right if op is ast.Add else -right)
+    return _OPERATORS[op](left, right)
+
+
+def calculate(expression: str, dates: bool = False) -> str:
+    """Evaluates arithmetic and date expressions. Walks the syntax tree, so nothing else can run.
+
+    With `dates`, a date does not need quotes. Without, 2026-11-15 + 50 is a subtraction and gives 2050.
+    """
 
     def value(node: ast.AST) -> Any:
         match node:
@@ -62,7 +79,7 @@ def calculate(expression: str) -> str:
             ):
                 return constant
             case ast.BinOp(left=left, op=op, right=right) if type(op) in _OPERATORS:
-                return _OPERATORS[type(op)](value(left), value(right))
+                return _combine(type(op), value(left), value(right))
             case ast.UnaryOp(op=op, operand=operand) if type(op) in _OPERATORS:
                 return _OPERATORS[type(op)](value(operand))
             case ast.Compare(left=left, ops=[op], comparators=[right]) if type(op) in _OPERATORS:
@@ -75,6 +92,8 @@ def calculate(expression: str) -> str:
 
     if len(expression) > 300:
         raise ToolError("The expression is too long.")
+    if dates:
+        expression = BARE_DAY.sub(r"'\1'", expression)
     try:
         result = value(ast.parse(expression.strip().replace("%", "/100").replace("$", ""), mode="eval"))
     except ToolError:
@@ -96,11 +115,19 @@ def _day(text: Any, name: str) -> date | None:
 
 
 class Toolbox:
-    def __init__(self, session: Session, retriever: Retriever, strict: bool, metric_tool: str = "plain") -> None:
+    def __init__(
+        self,
+        session: Session,
+        retriever: Retriever,
+        strict: bool,
+        metric_tool: str = "plain",
+        exact_dates: bool = False,
+    ) -> None:
         self.session = session
         self.retriever = retriever
         self.strict = strict
         self.metric_tool = metric_tool
+        self.exact_dates = exact_dates
         self._known: dict[str, tuple[str, ...]] = {}
         self._lock = threading.Lock()  # the local emulator of Snowpark is not safe for parallel use
 
@@ -205,7 +232,7 @@ class Toolbox:
                 case "get_order":
                     return self._order(arguments)
                 case "calculate":
-                    return ToolResult(calculate(str(arguments.get("expression", ""))))
+                    return ToolResult(calculate(str(arguments.get("expression", "")), self.exact_dates))
         except (ToolError, QueryError) as error:
             return ToolResult(f"Error: {error}")
         return ToolResult(f"Error: there is no tool called '{name}'.")
@@ -268,10 +295,16 @@ class Toolbox:
         return checked
 
     def _search(self, arguments: Mapping[str, Any]) -> ToolResult:
-        customer = arguments.get("customer")
+        query, customer, tier = str(arguments.get("query", "")), arguments.get("customer"), None
+        if self.retriever.settings.own_tier and not customer:
+            found = mentioned(query, self._names(*NAMED["customer"]))
+            customer = found[0] if len(found) == 1 else None
         if customer and self.retriever.settings.scoped:
             customer = self.official_name("customer", str(customer))
-        chunks = self.retriever.search(str(arguments.get("query", "")), customer)
+        if customer and self.retriever.settings.own_tier:
+            rows = self.session.table("CUSTOMERS").filter(F.col("CUSTOMER") == F.lit(customer)).collect()
+            tier = str(rows[0]["TIER"])
+        chunks = self.retriever.search(query, customer, tier)
         if not chunks:
             return ToolResult("No documents found.")
         text = "\n".join(f"[{c.document.id}] {c.document.title} - {c.heading}\n{c.text}" for c in chunks)

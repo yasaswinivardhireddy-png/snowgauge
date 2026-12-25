@@ -1,0 +1,10 @@
+based_on: v7
+change: >
+  Small print, from the misses of v7 on dev and on the simulated traffic. calculate read 2026-11-15 + 50 as a subtraction and
+  returned 2050; it now understands dates. The question comes with the first and last day of every month it names, because
+  "from December to March" was taken for a range and February got 29 days. A search about a customer leaves out the terms
+  of other tiers. An answer that contradicts itself ("not available", value 60) goes back to the model, and a run that
+  repeats itself has to conclude.
+exact_dates: true
+second_look: true
+retrieval: { own_tier: true }

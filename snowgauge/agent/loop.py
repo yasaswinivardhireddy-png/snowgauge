@@ -21,6 +21,7 @@ from .version import AgentVersion
 
 tracer = otel.get_tracer("snowgauge")
 SEARCH_LIMIT = "Error: you have used up your searches. Answer now."
+REPEATED = "Error: you already made this call"
 MONTH_NAMES = checks.MONTHS.split("|")
 
 
@@ -83,9 +84,14 @@ class Trace:
         return cls(**{**raw, "steps": [Step(**step) for step in raw["steps"]]})
 
 
-def periods(question: str, today: date) -> list[tuple[str, date, date]]:
+def periods(question: str, today: date, months: bool = False) -> list[tuple[str, date, date]]:
     """Turns the periods named in a question into dates. Quarters are fiscal: Q1 starts in February."""
     found = []
+    if months:
+        for name, year in dict.fromkeys(re.findall(rf"\b({checks.MONTHS})\s+(20\d\d)\b", question, re.I)):
+            start = date(int(year), MONTH_NAMES.index(name.capitalize()) + 1, 1)
+            end = (start + timedelta(days=31)).replace(day=1) - timedelta(days=1)
+            found.append((f"{start:%B %Y}", start, end))
     for quarter, year in re.findall(
         r"\bQ([1-4])(?:\s+(?:of\s+)?(?:FY\s?|fiscal\s+(?:year\s+)?)?(20\d\d))?", question, re.I
     ):
@@ -115,9 +121,8 @@ class Agent:
         self.version = version
         self.model = model
         self.today = today
-        self.tools = Toolbox(
-            session, Retriever(embed, version.retrieval, today), version.strict_tools, version.metric_tool
-        )
+        retriever = Retriever(embed, version.retrieval, today)
+        self.tools = Toolbox(session, retriever, version.strict_tools, version.metric_tool, version.exact_dates)
         self.schemas = self.tools.schemas()
         rows = session.table("CUSTOMERS").select("CUSTOMER", "TIER", "REGION").collect() if version.context_card else []
         self.customers = {str(r["CUSTOMER"]): (str(r["TIER"]), str(r["REGION"])) for r in rows}
@@ -130,7 +135,10 @@ class Agent:
             tier, region = self.customers[name]
             contract = "has a contract addendum" if name in self.contracts else "has no contract addendum"
             lines.append(f"- {name}: {tier} tier, {region} region, {contract}.")
-        lines += [f"- {label}: {start} to {end}." for label, start, end in periods(question, self.today)]
+        lines += [
+            f"- {label}: {start} to {end}."
+            for label, start, end in periods(question, self.today, self.version.exact_dates)
+        ]
         return "\n\nFrom the system:\n" + "\n".join(lines) if lines else ""
 
     def ask(self, question: str) -> Trace:
@@ -172,7 +180,8 @@ class Agent:
         corrections = self.version.verify
         for turn in range(1, self.version.max_turns + 1):
             # An agent that has used up its turns or searches has to conclude, if only that there is no answer.
-            force = self.version.conclude and (turn == self.version.max_turns or self._out_of_searches(run.steps[-1:]))
+            last = turn == self.version.max_turns
+            force = self.version.conclude and (last or self._must_conclude(run.steps))
             completion = self._think(messages, "answer" if force else None)
             step = Step(completion.tool or "none", {}, "", prompt_tokens=completion.prompt_tokens,
                         completion_tokens=completion.completion_tokens, model_seconds=completion.seconds)  # fmt: skip
@@ -186,53 +195,58 @@ class Agent:
                 run.status = str(step.arguments.get("status", "answered"))
                 run.value = str(step.arguments.get("value", "")).strip()
                 run.answer = str(step.arguments.get("answer", "")).strip()
-                unsupported = run.unsupported()
-                if run.status != "answered" or not unsupported or not corrections:
+                objection = self._objection(run) if corrections and not last else ""
+                if not objection:
                     return
                 corrections -= 1
-                step.result = (
-                    f"Not accepted: {', '.join(f'{n:g}' for n in unsupported)} is in no tool result. Look it up or "
-                    "work it out with calculate, then answer again."
-                )
-                run.status = "no_answer"
-            elif not step.result and self.version.strict_tools and self._repeated(step, run.steps[:-1]):
-                step.result = (
-                    "Error: you already made this call and the result will be the same. Change it, try another tool, "
-                    "or answer with the status not_available if the information does not exist."
-                )
-            elif not step.result and self._over_budget(step, run.steps):
-                step.result = (
-                    f"{SEARCH_LIMIT} If what you found does not answer the question, the status is not_available."
-                )
-            elif not step.result and self.version.verify and (invented := self._invented(step, run)):
-                step.result = f"Error: {invented} is in no tool result. Look it up first."
+                step.result, run.status = f"Not accepted: {objection}", "no_answer"
             elif not step.result:
-                result = self._act(step.tool, step.arguments)
-                step.result, step.sql, step.values = result.text, result.sql, result.values
-                step.chunks = [c.id for c in result.chunks]
+                step.result = self._refusal(step, run)
+                if not step.result:
+                    result = self._act(step.tool, step.arguments)
+                    step.result, step.sql, step.values = result.text, result.sql, result.values
+                    step.chunks = [c.id for c in result.chunks]
             call = {"id": f"call_{turn}", "type": "function"}
             function = {"name": step.tool, "arguments": completion.arguments}
             messages.append({"role": "assistant", "content": "", "tool_calls": [{**call, "function": function}]})
             messages.append({"role": "tool", "tool_call_id": f"call_{turn}", "content": step.result})
 
-    def _over_budget(self, step: Step, steps: list[Step]) -> bool:
-        searches = sum(s.tool == "search_documents" for s in steps)
-        return step.tool == "search_documents" and 0 < self.version.max_searches < searches
+    def _objection(self, run: Trace) -> str:
+        """Why an answer goes back to the model."""
+        if run.status != "answered":
+            contradicts = self.version.second_look and checks.numbers(run.value)
+            return (
+                f"the status is {run.status}, but you give the value {run.value}. Which is right?"
+                if contradicts
+                else ""
+            )
+        if unsupported := run.unsupported():
+            numbers = ", ".join(f"{n:g}" for n in unsupported)
+            return f"{numbers} is in no tool result. Look it up or work it out with calculate, then answer again."
+        return ""
 
-    @staticmethod
-    def _out_of_searches(last: list[Step]) -> bool:
-        return bool(last) and last[0].result.startswith(SEARCH_LIMIT)
+    def _refusal(self, step: Step, run: Trace) -> str:
+        """Why a call is not carried out."""
+        earlier = run.steps[:-1]
+        if self.version.strict_tools and any((step.tool, step.arguments) == (s.tool, s.arguments) for s in earlier):
+            return (
+                f"{REPEATED} and the result will be the same. Change it, try another tool, "
+                "or answer with the status not_available if the information does not exist."
+            )
+        if step.tool == "search_documents" and self.version.max_searches:
+            if sum(s.tool == "search_documents" for s in earlier) >= self.version.max_searches:
+                return f"{SEARCH_LIMIT} If what you found does not answer the question, the status is not_available."
+        elif step.tool == "calculate" and self.version.verify:
+            known = [run.question, *(s.result for s in earlier if s.tool != "answer")]
+            if invented := checks.unsupported_inputs(str(step.arguments.get("expression", "")), known):
+                return f"Error: {', '.join(f'{n:g}' for n in invented)} is in no tool result. Look it up first."
+        return ""
 
-    @staticmethod
-    def _invented(step: Step, run: Trace) -> str:
-        if step.tool != "calculate":
-            return ""
-        known = [run.question, *(s.result for s in run.steps if s.tool != "answer")]
-        return ", ".join(f"{n:g}" for n in checks.unsupported_inputs(str(step.arguments.get("expression", "")), known))
-
-    @staticmethod
-    def _repeated(step: Step, earlier: list[Step]) -> bool:
-        return any((step.tool, step.arguments) == (other.tool, other.arguments) for other in earlier)
+    def _must_conclude(self, steps: list[Step]) -> bool:
+        """The searches are used up, or the model keeps repeating itself."""
+        results = [step.result for step in steps[-2:]]
+        circles = self.version.second_look and len(results) == 2 and all(r.startswith(REPEATED) for r in results)
+        return circles or (bool(results) and results[-1].startswith(SEARCH_LIMIT))
 
     def _think(self, messages: list[dict[str, Any]], force: str | None = None) -> Completion:
         with tracer.start_as_current_span(f"chat {self.model.model}") as span:

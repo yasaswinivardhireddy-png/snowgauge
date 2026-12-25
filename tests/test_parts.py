@@ -83,6 +83,20 @@ def test_calculate(expression: str, result: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("expression", "result"),
+    [
+        ("2026-11-15 + 50", "2027-01-04"),
+        ("2026-12-01 - 2026-10-14", "48"),
+        ("add_days(2026-10-25, 40)", "2026-12-04"),
+        ("add_days('2026-10-25', 40) >= 2026-12-01", "true"),
+        ("2026 - 11 - 15", "2000"),
+    ],
+)
+def test_calculate_understands_dates(expression: str, result: str) -> None:
+    assert calculate(expression, dates=True) == result
+
+
+@pytest.mark.parametrize(
     "expression", ["__import__('os').getcwd()", "2 ** 99999", "(1).__class__", "1 / 0", "a + 1", "", "1" * 400]
 )
 def test_calculate_runs_nothing_else(expression: str) -> None:

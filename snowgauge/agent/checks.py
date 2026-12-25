@@ -31,13 +31,13 @@ def _matches(claimed: float, known: float) -> bool:
 
 
 def unsupported_numbers(answer: str, evidence: Iterable[str]) -> list[float]:
-    """Numbers in the answer that occur in no tool result, no document and not in the question."""
+    """Numbers in the answer that occur in no tool result, no document and not in the question. Zero needs no source."""
     known = [n for text in evidence for n in numbers(text)]
     known_dates = {part for text in evidence for day in DATE.findall(text) for part in day.split("-")}
     return [
         n
         for n in numbers(answer)
-        if not any(_matches(n, k) for k in known) and str(int(abs(n))).zfill(2) not in known_dates
+        if n != 0 and not any(_matches(n, k) for k in known) and str(int(abs(n))).zfill(2) not in known_dates
     ]
 
 

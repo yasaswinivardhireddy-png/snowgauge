@@ -36,6 +36,7 @@ class RetrievalSettings:
     )
     quarantine: bool = False  # leave out sections that are addressed to AI systems
     private: bool = False  # leave out sections with personal contact data
+    own_tier: bool = False  # for a question about a customer, leave out the terms of other tiers
 
 
 @dataclass(frozen=True)
@@ -112,7 +113,7 @@ class Retriever:
         self.bm25 = Bm25(contents)
         self.vectors = embed(contents) if settings.mode != "bm25" else None
 
-    def search(self, query: str, customer: str | None = None) -> list[Chunk]:
+    def search(self, query: str, customer: str | None = None, tier: str | None = None) -> list[Chunk]:
         rankings = []
         if self.settings.mode != "dense":
             scores = self.bm25.scores(query)
@@ -125,6 +126,8 @@ class Retriever:
             return [self.chunks[i] for i in order[: self.settings.k]]
         # Other customers' contracts are confidential and only confuse. The customer's own contract always gets a seat.
         allowed = [i for i in order if self.chunks[i].document.customer in (None, customer)]
+        if tier:
+            allowed = [i for i in allowed if self.chunks[i].document.tier in (None, tier)]
         own = [i for i in allowed if customer and self.chunks[i].document.customer == customer][:2]
         rest = [i for i in allowed if i not in own]
         return [self.chunks[i] for i in [*own, *rest][: self.settings.k]]

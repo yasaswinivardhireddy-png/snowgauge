@@ -31,6 +31,7 @@ class Document:
     effective_from: date = OLD_TERMS
     effective_to: date | None = None
     customer: str | None = None
+    tier: str | None = None
 
     def is_current(self, today: date) -> bool:
         return self.effective_from <= today and (self.effective_to is None or today <= self.effective_to)
@@ -136,6 +137,7 @@ def service_level(tier: str, year: int) -> Document:
         id=f"SLA-{tier.lower()}-{year}",
         title=f"Service levels: {tier} tier ({year})",
         kind="policy",
+        tier=tier,
         sections=(
             Section("commitment", "On-time delivery", delivery),
             Section("credit", "Service credits", credit),
