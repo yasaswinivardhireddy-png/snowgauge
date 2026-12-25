@@ -42,7 +42,8 @@ class Review(BaseModel):
 def create_app(version: str, live: bool = True, store: AnswerStore | None = None) -> FastAPI:
     configure()
     agent, _ = build(load(version), live)
-    answers = store or AnswerStore(os.environ.get("SNOWGAUGE_DB", ":memory:"))
+    sample = float(os.environ.get("SNOWGAUGE_REVIEW_SAMPLE", "0.1"))
+    answers = store or AnswerStore(os.environ.get("SNOWGAUGE_DB", ":memory:"), sample)
     app = FastAPI(title="Snowgauge", version=version)
 
     registry = CollectorRegistry()
@@ -112,7 +113,7 @@ def create_app(version: str, live: bool = True, store: AnswerStore | None = None
 
     @app.get("/cases")
     def cases() -> list[dict[str, object]]:
-        """Corrected answers as golden cases, ready to be added to evals/golden/traces.jsonl."""
+        """Reviewed answers as golden cases, ready to be added to evals/golden/traces.jsonl."""
         return [case.to_dict() for case in answers.cases()]
 
     @app.get("/metrics")

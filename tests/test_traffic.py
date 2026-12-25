@@ -63,21 +63,24 @@ def test_the_review_loop_collects_wrong_answers() -> None:
         result(3, "12", ["unsupported_number"]),
         result(4, "13", []),
     ]
-    stats, cases = review(results, complaint_rate=1.0)
+    stats, cases = review(results, complaint_rate=1.0, sample=0.0)
     assert stats.to_dict() == {
         "questions": 4,
         "wrong": 2,
-        "held_by_checks": 2,
-        "wrong_held_by_checks": 1,
+        "failed_a_check": 2,
+        "wrong_that_failed_a_check": 1,
         "complaints": 1,
+        "sampled": 0,
         "reviewed": 3,
-        "wrong_reviewed": 2,
+        "wrong_that_were_reviewed": 2,
     }
-    assert [(c.question, c.expected, c.suite) for c in cases] == [
-        ("Question 3?", "10", "traces"),
-        ("Question 4?", "10", "traces"),
+    assert [(c.id, c.question, c.expected) for c in cases] == [
+        ("trace-01", "Question 2?", "10"),  # approved: it was right, so it has to stay right
+        ("trace-02", "Question 3?", "10"),
+        ("trace-03", "Question 4?", "10"),
     ]
-    assert review(results, complaint_rate=0.0)[0].wrong_reviewed == 1
+    assert review(results, complaint_rate=0.0, sample=0.0)[0].wrong_that_were_reviewed == 1
+    assert review(results, complaint_rate=0.0, sample=1.0)[0].wrong_that_were_reviewed == 2
 
 
 def test_the_gate_blocks_what_is_worse_less_safe_or_too_expensive() -> None:

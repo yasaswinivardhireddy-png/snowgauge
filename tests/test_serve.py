@@ -6,9 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 from test_agent import GUESS, Scripted, answer, no_embeddings
 
-from snowgauge.agent.loop import Agent
+from snowgauge.agent.loop import Agent, Trace
 from snowgauge.agent.version import AgentVersion
 from snowgauge.serve import api
+from snowgauge.serve.store import AnswerStore, kind_of
 from snowgauge.warehouse.session import session
 
 
@@ -25,6 +26,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     number = agent.tools.run("query_metric", script[0][1]).values[0]["value"]
     agent.model.calls[1] = answer(f"{number:.0f}", f"There were {number:.0f} orders.")  # type: ignore[attr-defined]
     monkeypatch.setattr(api, "build", lambda version, live: (agent, []))
+    monkeypatch.setenv("SNOWGAUGE_REVIEW_SAMPLE", "0")
     return TestClient(api.create_app("v1"))
 
 
@@ -53,12 +55,10 @@ def test_answers_are_checked_reviewed_and_become_cases(client: TestClient) -> No
     assert client.post(f"/answers/{guessed['id']}/review", json=correction).status_code == 204
     assert client.get("/reviews").json() == []
 
-    [case] = client.get("/cases").json()
-    assert (case["question"], case["kind"], case["expected"]) == (
-        "How much credit do we owe Kestrel?",
-        "number",
-        "327.21",
-    )
+    approved, corrected = client.get("/cases").json()
+    assert (approved["kind"], approved["expected"]) == ("number", good["value"])
+    assert (corrected["question"], corrected["kind"]) == ("How much credit do we owe Kestrel?", "number")
+    assert corrected["expected"] == "327.21"
 
     metrics = client.get("/metrics").text
     assert 'snowgauge_flags_total{flag="unsupported_number",version="v1"} 1.0' in metrics
@@ -73,3 +73,27 @@ def test_bad_requests_are_rejected(client: TestClient) -> None:
     found = ask(client, "How many orders did we get in October 2026?")
     half = client.post(f"/answers/{found['id']}/review", json={"reviewer": "ana", "kind": "number"})
     assert half.status_code == 422
+
+
+def test_a_share_of_the_good_answers_is_reviewed_too() -> None:
+    store = AnswerStore(sample=0.3, seed=1)
+    good = Trace("How many?", "v1", "m", "answered", "12", "12 orders.")
+    for _ in range(200):
+        store.add(good)
+    waiting = store.waiting(200)
+    assert 40 < len(waiting) < 80
+    assert {tuple(row["flags"]) for row in waiting} == {("sample",)}
+
+
+@pytest.mark.parametrize(
+    ("status", "value", "kind"),
+    [
+        ("answered", "93.75%", "number"),
+        ("answered", "Yes", "yes_no"),
+        ("answered", "2026-11-28", "date"),
+        ("answered", "Arrow Freight", "name"),
+        ("not_available", "", "not_available"),
+    ],
+)
+def test_approved_answers_know_how_to_be_compared(status: str, value: str, kind: str) -> None:
+    assert kind_of(Trace("?", "v", "m", status, value)) == kind

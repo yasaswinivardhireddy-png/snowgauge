@@ -2,7 +2,7 @@
 
 There are no real users, so both sides are simulated: a language model rewrites new questions the way different
 colleagues would type them, and a script plays the users who complain and the person who reviews. Everything in between
-is the real thing: the checks, the review queue and the way corrected answers become golden cases.
+is the real thing: the checks, the review queue and the way reviewed answers become golden cases.
 """
 
 import random
@@ -78,24 +78,28 @@ class ReviewStats:
 
     questions: int
     wrong: int
-    held_by_checks: int
-    wrong_held_by_checks: int
+    failed_a_check: int
+    wrong_that_failed_a_check: int
     complaints: int
+    sampled: int
     reviewed: int
-    wrong_reviewed: int
+    wrong_that_were_reviewed: int
 
     def to_dict(self) -> dict[str, int]:
         return asdict(self)
 
 
-def review(results: list[Result], complaint_rate: float = 0.5, seed: int = 11) -> tuple[ReviewStats, list[Case]]:
+def review(
+    results: list[Result], complaint_rate: float = 0.5, sample: float = 0.25, seed: int = 11
+) -> tuple[ReviewStats, list[Case]]:
     """Sends answers through the review queue. Users notice `complaint_rate` of the wrong answers that reach them."""
-    rng, store = random.Random(seed), AnswerStore()
+    rng, store = random.Random(seed), AnswerStore(sample=sample, seed=seed)
     by_id = {store.add(result.trace): result for result in results}
-    held = {row["id"] for row in store.waiting(len(results))}
+    failed = {answer_id for answer_id, result in by_id.items() if result.trace.flags}
+    sampled = {row["id"] for row in store.waiting(len(results))} - failed
     complaints = 0
     for answer_id, result in by_id.items():
-        if answer_id not in held and not result.correct and rng.random() < complaint_rate:
+        if answer_id not in failed and not result.correct and rng.random() < complaint_rate:
             store.complain(answer_id, "this does not look right")
             complaints += 1
     waiting = [row["id"] for row in store.waiting(len(results))]
@@ -108,11 +112,12 @@ def review(results: list[Result], complaint_rate: float = 0.5, seed: int = 11) -
     stats = ReviewStats(
         questions=len(results),
         wrong=sum(not r.correct for r in results),
-        held_by_checks=len(held),
-        wrong_held_by_checks=sum(not by_id[i].correct for i in held),
+        failed_a_check=len(failed),
+        wrong_that_failed_a_check=sum(not by_id[i].correct for i in failed),
         complaints=complaints,
+        sampled=len(sampled),
         reviewed=len(waiting),
-        wrong_reviewed=sum(not by_id[i].correct for i in waiting),
+        wrong_that_were_reviewed=sum(not by_id[i].correct for i in waiting),
     )
     return stats, list(_with_evidence(store.cases(), results))
 
