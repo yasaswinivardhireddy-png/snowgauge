@@ -1,0 +1,5 @@
+based_on: v7
+change: >
+  Ablation. Tools neither check names and filter values nor explain errors, as in v1.
+strict_tools: false
+metric_tool: plain

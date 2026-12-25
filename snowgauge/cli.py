@@ -41,12 +41,14 @@ def _eval(args: argparse.Namespace) -> int:
     index, count = (int(part) for part in args.shard.split("/"))
     chosen = [case for case in chosen if not args.only or args.only in case.id][index - 1 :: count]
     agent, recordings = evals.build(version, live=not args.replay, model=args.model)
-    results = evals.run(agent, chosen, args.parallel, progress=True)
-    if args.out:
-        evals.save(results, Path(args.out))
-    if not args.replay:
+
+    def keep() -> None:  # an interrupted run continues where it stopped
         for recording in recordings:
             recording.save()
+
+    results = evals.run(agent, chosen, args.parallel, progress=True, done=(lambda: None) if args.replay else keep)
+    if args.out:
+        evals.save(results, Path(args.out))
     if results:
         print(json.dumps(evals.summarize(results), indent=1))
     return 0

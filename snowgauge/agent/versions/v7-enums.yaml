@@ -1,0 +1,4 @@
+based_on: v7
+change: >
+  Ablation. Filters are optional fields with their valid values in the schema, as in v6.
+metric_tool: enums

@@ -2,7 +2,7 @@
 
 import json
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -46,7 +46,15 @@ def build(version: AgentVersion, live: bool, model: str | None = None) -> tuple[
     return agent, [answers, embeddings]
 
 
-def run(agent: Agent, cases: Iterable[Case], parallel: int = 1, progress: bool = False) -> list[Result]:
+def run(
+    agent: Agent,
+    cases: Iterable[Case],
+    parallel: int = 1,
+    progress: bool = False,
+    done: Callable[[], None] = lambda: None,
+) -> list[Result]:
+    """Answers all cases. `done` is called after each one, for example to save what was recorded so far."""
+
     def one(case: Case) -> Result:
         try:
             result = Result.of(case, agent.ask(case.question))
@@ -55,6 +63,7 @@ def run(agent: Agent, cases: Iterable[Case], parallel: int = 1, progress: bool =
         if progress:
             verdict = "ok" if result.correct else result.failure
             print(f"{case.id:28s} {verdict:17s} {result.trace.seconds:6.1f}s  {result.trace.value[:60]}", flush=True)
+        done()
         return result
 
     with ThreadPoolExecutor(parallel) as pool:

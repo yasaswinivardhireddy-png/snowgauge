@@ -15,6 +15,7 @@ import gzip
 import hashlib
 import json
 import os
+import threading
 import time
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -47,7 +48,7 @@ def endpoints(variable: str) -> dict[str, str]:
     return {name.strip(): url.strip().rstrip("/") for name, url in pairs}
 
 
-def _post(url: str, payload: dict[str, Any], timeout: float = 600, attempts: int = 4) -> dict[str, Any]:
+def _post(url: str, payload: dict[str, Any], timeout: float = 1800, attempts: int = 7) -> dict[str, Any]:
     key = os.environ.get("SNOWGAUGE_API_KEY")
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     for attempt in range(1, attempts + 1):
@@ -71,6 +72,7 @@ class Recording:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.entries: dict[str, Any] = {}
+        self._lock = threading.Lock()
         if path.exists():
             with gzip.open(path, "rt", encoding="utf-8") as lines:
                 self.entries = dict(json.loads(line) for line in lines)
@@ -80,9 +82,10 @@ class Recording:
         return hashlib.sha256(json.dumps(request, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
 
     def save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        lines = "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in sorted(self.entries.items()))
-        self.path.write_bytes(gzip.compress(lines.encode(), mtime=0))
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            lines = "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in sorted(self.entries.copy().items()))
+            self.path.write_bytes(gzip.compress(lines.encode(), mtime=0))
 
 
 class ChatModel:

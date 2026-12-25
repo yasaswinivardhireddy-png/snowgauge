@@ -1,0 +1,4 @@
+based_on: v7
+change: >
+  Ablation. The model has to work out periods, tiers and contracts itself.
+context_card: false

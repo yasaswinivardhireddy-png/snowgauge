@@ -1,0 +1,4 @@
+based_on: v7
+change: >
+  Ablation. Numbers without a source are not sent back to the model.
+verify: 0

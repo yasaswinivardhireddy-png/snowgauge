@@ -1,0 +1,4 @@
+based_on: v7
+change: >
+  Ablation. Embeddings only, three results, every version and every contract, as in v1.
+retrieval: { mode: dense, k: 3, current_only: false, scoped: false, quarantine: false, private: false }
