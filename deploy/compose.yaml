@@ -7,7 +7,7 @@ services:
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://phoenix:6006/v1/traces
     volumes: ["answers:/data"]
     read_only: true
-    tmpfs: [/tmp, /home/app]
+    tmpfs: [/tmp, "/home/app:mode=700,uid=10001,gid=10001"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     depends_on: [phoenix]
