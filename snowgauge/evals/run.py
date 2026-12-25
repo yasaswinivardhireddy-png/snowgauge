@@ -98,8 +98,9 @@ def merge(folder: Path, suite: str, cases: list[Case]) -> dict[str, int]:
         counts[name] = len(results)
     for name in sorted({path.name for path in folder.rglob("recordings/*.jsonl.gz")}):
         whole = Recording(RECORDINGS / name)
-        for path in folder.rglob(f"recordings/{name}"):
-            whole.entries.update(Recording(path).entries)
+        for path in sorted(folder.rglob(f"recordings/{name}")):
+            # Runners compute the same embedding with tiny differences. Keeping the first keeps old answers replayable.
+            whole.entries = Recording(path).entries | whole.entries
         whole.save()
     return counts
 
