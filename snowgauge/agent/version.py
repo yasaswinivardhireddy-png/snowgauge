@@ -10,7 +10,7 @@ import yaml
 from ..retrieval.search import RetrievalSettings
 
 FOLDER = Path(__file__).parent / "versions"
-CURRENT = "v1"  # what the API serves; changing this line is a release and has to pass the gate
+CURRENT = "v8"  # what the API serves; changing this line is a release and has to pass the gate
 
 
 @dataclass(frozen=True)
