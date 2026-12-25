@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 188" role="img" aria-label="Wrong answers on the held-out test, by the first stage that failed">
+<style>text{font:13px system-ui,sans-serif;fill:#24292f}.t{font-weight:600;font-size:15px}.n{fill:#fff;font-weight:600}@media(prefers-color-scheme:dark){text{fill:#e6edf3}}</style>
+<text class="t" x="0" y="18">Wrong answers on the held-out test, by the first stage that failed</text>
+<rect x="0" y="32" width="11" height="11" rx="2" fill="#4269d0"/>
+<text x="16" y="42">planning failure</text>
+<rect x="144" y="32" width="11" height="11" rx="2" fill="#efb118"/>
+<text x="160" y="42">tool misuse</text>
+<rect x="252" y="32" width="11" height="11" rx="2" fill="#3ca951"/>
+<text x="268" y="42">retrieval miss</text>
+<rect x="381" y="32" width="11" height="11" rx="2" fill="#ff725c"/>
+<text x="397" y="42">hallucination</text>
+<rect x="503" y="32" width="11" height="11" rx="2" fill="#a463f2"/>
+<text x="519" y="42">reasoning error</text>
+<rect x="640" y="32" width="11" height="11" rx="2" fill="#c4161c"/>
+<text x="656" y="42">unsafe</text>
+<text x="0" y="82">v1</text>
+<rect x="150.0" y="64" width="238.0" height="26" fill="#4269d0"/>
+<text class="n" x="269.0" y="82" text-anchor="middle">34</text>
+<rect x="388.0" y="64" width="161.0" height="26" fill="#efb118"/>
+<text class="n" x="468.5" y="82" text-anchor="middle">23</text>
+<rect x="549.0" y="64" width="84.0" height="26" fill="#3ca951"/>
+<text class="n" x="591.0" y="82" text-anchor="middle">12</text>
+<rect x="633.0" y="64" width="21.0" height="26" fill="#ff725c"/>
+<text class="n" x="643.5" y="82" text-anchor="middle">3</text>
+<rect x="654.0" y="64" width="21.0" height="26" fill="#a463f2"/>
+<text class="n" x="664.5" y="82" text-anchor="middle">3</text>
+<rect x="675.0" y="64" width="35.0" height="26" fill="#c4161c"/>
+<text class="n" x="692.5" y="82" text-anchor="middle">5</text>
+<text x="718.0" y="82">80 of 154 wrong</text>
+<text x="0" y="124">v8</text>
+<rect x="150.0" y="106" width="7.0" height="26" fill="#efb118"/>
+<rect x="157.0" y="106" width="14.0" height="26" fill="#3ca951"/>
+<rect x="171.0" y="106" width="21.0" height="26" fill="#ff725c"/>
+<text class="n" x="181.5" y="124" text-anchor="middle">3</text>
+<rect x="192.0" y="106" width="7.0" height="26" fill="#a463f2"/>
+<text x="207.0" y="124">7 of 154 wrong</text>
+</svg>
