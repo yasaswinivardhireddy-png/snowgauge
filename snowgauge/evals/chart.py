@@ -25,7 +25,8 @@ def wrong_answers(title: str, versions: Mapping[str, Mapping[str, int]], questio
     height = TOP + len(versions) * (BAR + GAP) + 40
     label = escape(title)
     style = (
-        "text{font:13px system-ui,sans-serif;fill:#24292f}.t{font-weight:600;font-size:15px}.n{fill:#fff;font-weight:600}"
+        "text{font:13px system-ui,sans-serif;fill:#24292f}.t{font-weight:600;font-size:15px}"
+        ".n{fill:#fff;font-weight:600}"
         "@media(prefers-color-scheme:dark){text{fill:#e6edf3}}"
     )
     parts = [
