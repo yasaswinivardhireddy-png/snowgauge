@@ -25,7 +25,7 @@ export SNOWGAUGE_API_KEY=<programmatic access token>
 export SNOWGAUGE_EMBEDDINGS="bge-small-en-v1.5=http://127.0.0.1:8081/v1"   # still a local model, see below
 
 snowgauge ask --model claude-sonnet-4-5 "Did we meet our on-time commitment to Kestrel in October 2026?"
-snowgauge eval --suite dev --model claude-sonnet-4-5 --out evals/results/dev/v7@claude-sonnet-4-5.1.jsonl
+snowgauge eval --suite dev --model claude-sonnet-4-5 --out evals/results/dev/v8@claude-sonnet-4-5.1.jsonl
 ```
 
 ## What changes

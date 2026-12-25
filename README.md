@@ -25,7 +25,7 @@ framework and small open models on CPUs, [not on a Snowflake account yet](docs/s
 | Retrieval misses | 12 | 2 |
 | Hallucinations | 3 | 3 |
 | Unsafe answers | 5 | **0** |
-| Tokens per question | 7,941 | 7,943 |
+| Tokens per question | 7,953 | 7,943 |
 
 +47.4 points (95% CI +39.0 to +55.8, McNemar p < 0.001): 75 answers fixed, 2 broken. Same model, a 4B open model on
 a CPU, and the same cost. What changed is everything around it.
@@ -33,7 +33,7 @@ a CPU, and the same cost. What changed is everything around it.
 ![Wrong answers on the held-out test, by the first stage that failed](docs/failures.svg)
 
 - **Tools beat prompts.** Taking away the tools that explain what is wrong with a call costs 14 points. Taking away the
-  carefully written planning prompt costs 0, and saves 20% of the tokens.
+  carefully written planning prompt costs 1, which is noise (p = 1.0), and saves 20% of the tokens.
 - **An obvious improvement made it worse.** With the valid values in the tool schema, the model filled in every filter it was
   offered. [What did not work](docs/evaluation.md#what-did-not-work) has the numbers.
 - **The gate works.** A model half the size gets 49.4% (-46.1 points), no better than v1, and is blocked in CI.

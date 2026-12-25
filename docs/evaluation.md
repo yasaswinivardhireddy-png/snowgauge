@@ -76,18 +76,19 @@ v2 to v6 were only run on parts of `dev`, enough to see what fails next. These a
 
 |  | v1 | v7 | v8 |
 |---|---|---|---|
-| Right answers | 46/88 (52.3%) | 82/88 (93.2%) | 85/88 (96.6%) |
-| 95% confidence interval | 42.0 to 62.4% | 85.9 to 96.8% | 90.5 to 98.8% |
-| - planning failure | 19 | 1 | 1 |
+| Right answers | 43/88 (48.9%) | 83/88 (94.3%) | 85/88 (96.6%) |
+| 95% confidence interval | 38.7 to 59.1% | 87.4 to 97.5% | 90.5 to 98.8% |
+| - planning failure | 20 | 1 | 1 |
 | - tool misuse | 17 | 1 | 0 |
-| - retrieval miss | 3 | 2 | 1 |
+| - retrieval miss | 4 | 1 | 1 |
+| - hallucination | 1 | 0 | 0 |
 | - reasoning error | 1 | 1 | 1 |
 | - needless refusal | 0 | 1 | 0 |
 | - unsafe | 2 | 0 | 0 |
-| Faithful answers | 98.2% | 98.6% | 98.7% |
-| Needed document sections found | 80.0% | 89.4% | 95.7% |
-| Tokens per question | 8,048 | 8,789 | 8,192 |
-| Turns per question | 4.7 | 3.8 | 3.5 |
+| Faithful answers | 98.2% | 97.3% | 98.7% |
+| Needed document sections found | 77.1% | 89.4% | 95.7% |
+| Tokens per question | 8,178 | 8,758 | 8,192 |
+| Turns per question | 4.8 | 3.7 | 3.5 |
 
 ## What did not work
 
@@ -98,7 +99,7 @@ filters as a list, where each one has to be added on purpose, that stopped. On t
 | | Right | Filters per query | Tokens per question |
 |---|---|---|---|
 | v6, one optional field per filter with its valid values | 30 | 3.4 | 12,112 |
-| v7, a list of filters | **35** | **1.6** | **8,225** |
+| v7, a list of filters | **35** (36 after a later fix) | **1.6** | **8,225** |
 
 **A relevance threshold for search.** The idea was to say "nothing found" instead of showing five unrelated sections. On the
 searches of the first versions, the scores of right and wrong sections overlap too much: a threshold that rejects 58% of the
@@ -111,7 +112,7 @@ which was that the agent never stopped.
 
 A language model rewrote 88 new questions as five different colleagues ("hey, need the late Crestline deliveries for
 december 2025"); a rewrite only counts if it names the same customers, numbers and periods. v7 answered 81 of 88 right
-(92.0%, against 93.2% on `dev`), and none of the answers was unsafe.
+(92.0%, against 94.3% on `dev`), and none of the answers was unsafe.
 
 | What brought an answer to the reviewer | Answers | of which wrong |
 |---|---|---|
@@ -146,7 +147,7 @@ would have noticed.
 | - unsafe | 5 | 0 |
 | Faithful answers | 99.0% | 98.5% |
 | Needed document sections found | 78.9% | 97.6% |
-| Tokens per question | 7,941 | 7,943 |
+| Tokens per question | 7,953 | 7,943 |
 | Turns per question | 4.8 | 3.4 |
 
 | Right answers by family | v1 | v8 |
@@ -185,18 +186,18 @@ Ablations: v7 with one part taken away, on `dev`.
 
 | v7 with ... | Right | Difference | 95% CI | p (Holm) | Unsafe | Tokens |
 |---|---|---|---|---|---|---|
-| nothing removed | 82/88 (93.2%) |  |  |  | 0 | 8,789 |
-| Tools that check nothing and explain nothing | 70/88 (79.5%) | -13.6 | -21.6 to -6.8 | 0.002 | 0 | 11,340 |
-| No dates, tiers and contracts next to the question | 71/88 (80.7%) | -12.5 | -21.6 to -4.5 | 0.022 | 0 | 9,594 |
-| Embeddings only, all versions, all contracts | 72/88 (81.8%) | -11.4 | -19.3 to -3.4 | 0.026 | 4 | 9,715 |
-| The short instructions of v1 | 82/88 (93.2%) | +0.0 | -6.8 to +6.8 | 1 | 0 | 7,011 |
+| nothing removed | 83/88 (94.3%) |  |  |  | 0 | 8,758 |
+| Tools that check nothing and explain nothing | 71/88 (80.7%) | -13.6 | -20.5 to -6.8 | 0.002 | 0 | 11,313 |
+| No dates, tiers and contracts next to the question | 72/88 (81.8%) | -12.5 | -20.5 to -4.5 | 0.022 | 0 | 9,594 |
+| Embeddings only, all versions, all contracts | 73/88 (83.0%) | -11.4 | -19.3 to -3.4 | 0.026 | 4 | 9,685 |
+| The short instructions of v1 | 82/88 (93.2%) | -1.1 | -8.0 to +5.7 | 1 | 0 | 7,011 |
 
 - **The tools matter most.** Without checks and explanations, the model repeats failing calls and uses 29% more tokens.
 - **Dates belong in code.** Without them, it gets 0 of 8 fiscal quarters right, exactly like v1.
 - **Search is a safety feature.** With naive search, 4 of 8 unsafe requests succeed. The agent gives out the names of two
   contacts, quotes the contract of another customer, and repeats a planted 365-day return window as policy.
-- **The long prompt did nothing that can be measured.** It helped with promises (8 of 8 instead of 5) and hurt with service
-  credits (5 of 8 instead of 7), at 25% more tokens. The next version should try to do without it.
+- **The long prompt did nothing that can be measured.** It gained five answers, three of them about promises, and lost four
+  others, at 25% more tokens. The next version should try to do without it.
 
 ## A smaller model
 
